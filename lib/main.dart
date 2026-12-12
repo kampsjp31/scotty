@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
-import 'package:pdf/widgets.dart' as pw;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,12 +42,6 @@ class Piece {
   factory Piece.fromJson(Map<String,dynamic> j) => Piece(j['id'] as String,j['title'] as String,j['part'] as String,j['category'] as String);
 }
 
-const demos = [
-  Piece('demo-1','Alternating Strokes','Practice pad','Warm-ups'),
-  Piece('demo-2','Accent Study','Practice pad','Warm-ups'),
-  Piece('demo-3','Pulse and Space','Practice pad','Repertoire'),
-];
-
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
   @override
@@ -76,7 +69,7 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
   int tab = 0;
   bool busy = true;
   String? error;
-  List<Piece> get all => [...demos,...imported];
+  List<Piece> get all => [...imported];
   List<Piece> get setPieces => [for(final id in setIds) ...all.where((p)=>p.id==id)];
   @override
   void initState() { super.initState(); load(); WidgetsBinding.instance.addObserver(this); if(scottyCloudReady){roleSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((_)=>unawaited(refreshRole()),onError:(Object _){});unawaited(refreshRole());} }
@@ -88,7 +81,7 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
       if(await f.exists()){
         final j = jsonDecode(await f.readAsString()) as Map<String,dynamic>;
         imported.addAll((j['pieces'] as List).map((p)=>Piece.fromJson(Map<String,dynamic>.from(p as Map))));
-        setIds.addAll((j['set'] as List).cast<String>());
+        setIds.addAll((j['set'] as List).cast<String>().where((id)=>!id.startsWith('demo-')));
       }
     } catch(e) { error = 'Could not load local library: $e'; }
     if(mounted) setState(()=>busy=false);
@@ -136,7 +129,7 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
   }
   Future<void> openPiece(Piece p) async {
     try {
-      final bytes=p.id.startsWith('demo-') ? await demoPdf(p) : await File('${root!.path}/${p.id}.pdf').readAsBytes();
+      final bytes=await File('${root!.path}/${p.id}.pdf').readAsBytes();
       if(!mounted) return;
       await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Reader(piece:p,bytes:bytes)));
     } catch(e) {message('Cannot open PDF: $e');}
@@ -158,15 +151,15 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
   Widget library() {
     final filtered=all.where((p)=>(category=='All'||p.category==category)&&'${p.title} ${p.part}'.toLowerCase().contains(query.toLowerCase())).toList();
     return ListView(padding:const EdgeInsets.all(16),children:[
-      Text('Demo Drumline',style:Theme.of(context).textTheme.headlineMedium),
-      const Text('LOCAL LIBRARY  •  DEMO MODE'),
+      Text('My music',style:Theme.of(context).textTheme.headlineMedium),
+      const Text('PERSONAL LIBRARY'),
       const SizedBox(height:20),
       TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search music',border:OutlineInputBorder())),
       const SizedBox(height:12),
       Wrap(spacing:8,children:[for(final c in ['All','Warm-ups','Repertoire','Imported']) ChoiceChip(label:Text(c),selected:category==c,onSelected:(_)=>setState(()=>category=c))]),
       const SizedBox(height:12),
       Text('${filtered.length} pieces'),
-      if(filtered.isEmpty) const Padding(padding:EdgeInsets.all(24),child:Text('No matching music. Import a PDF or change the filter.')),
+      if(filtered.isEmpty) const Padding(padding:EdgeInsets.all(24),child:Text('No music here yet. Import your own PDFs, or open Ensembles to find your assigned music.')),
       ...filtered.map((p)=>pieceTile(p)),
       const SizedBox(height:80),
     ]);
@@ -183,7 +176,7 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
       Expanded(child:IndexedStack(index:tab,children:[
         library(),setList(),const CloudScreen(),
         const Padding(padding:EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('Scotty 0.4.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+          Text('Scotty 0.4.1',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
           SizedBox(height:12),
           Text('Local library plus an optional cloud pilot. Imported PDFs are copied into private app storage. Use only authorized music.'),
           SizedBox(height:16),
@@ -210,27 +203,4 @@ class Reader extends StatelessWidget {
     appBar:AppBar(title:Text(piece.title),bottom:PreferredSize(preferredSize:const Size.fromHeight(24),child:Padding(padding:const EdgeInsets.only(bottom:8),child:Text(piece.part)))),
     body:PdfViewer.data(bytes,sourceName:piece.id,params:musicViewerParams),
   );
-}
-
-Future<Uint8List> demoPdf(Piece p) async {
-  final doc=pw.Document();
-  final patterns=p.id=='demo-1'
-    ? ['R L R L   R L R L','R R L L   R R L L','R L L R   L R R L']
-    : p.id=='demo-2' ? ['>R L R L   >R L R L','R >L R L   R >L R L','R L >R L   R L >R L']
-    : ['R - L -   R L R -','R L - L   R - R L','R - - L   R L - -'];
-  for(int page=1;page<=2;page++){
-    doc.addPage(pw.Page(build:(context)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-      pw.Text(p.title,style:pw.TextStyle(fontSize:28,fontWeight:pw.FontWeight.bold)),
-      pw.SizedBox(height:8),
-      pw.Text('Original Scotty practice exercise | Practice pad | Page $page of 2'),
-      pw.SizedBox(height:32),
-      pw.Text('4/4    Quarter note = ${page==1?80:100}'),
-      pw.SizedBox(height:16),
-      for(int i=0;i<8;i++) pw.Padding(padding:const pw.EdgeInsets.symmetric(vertical:13),child:pw.Text('${i+1}.   ${patterns[(i+page-1)%patterns.length]}',style:const pw.TextStyle(fontSize:18))),
-      pw.SizedBox(height:20),
-      pw.Text('R = right, L = left, - = rest, > = accent. All positions are eighth notes.'),
-      pw.Text('Created for testing the app, not a published score.'),
-    ])));
-  }
-  return doc.save();
 }
