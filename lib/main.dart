@@ -166,11 +166,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       Expanded(child:IndexedStack(index:tab,children:[
         library(),setList(),const CloudScreen(),
         const Padding(padding:EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('Scotty 0.2.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+          Text('Scotty 0.3.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
           SizedBox(height:12),
           Text('Local library plus an optional cloud pilot. Imported PDFs are copied into private app storage. Use only authorized music.'),
           SizedBox(height:16),
-          Text('Cloud music is online only. Annotations and automatic synchronization are planned.'),
+          Text('Scotty Live follows your director during a performance. Cloud music requires internet; annotations and permanent offline downloads are planned.'),
         ])),
       ])),
     ]),
