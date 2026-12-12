@@ -1,3 +1,5 @@
+import 'hybrid.dart';
+import 'dart:typed_data';
 import 'performance_display.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -110,10 +112,12 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
    if(page.length<200)break;
   }
   if(jsonEncode(authorizedIds)!=jsonEncode(rows.map((p)=>p['id']).toList()))throw StateError('Music changed during download; prepare again.');
+  if(director){try{await registerDirectorDevice(db,ensembleId,user.id);}catch(_){}}
+  final keys=await trustedDirectorKeys(db,ensembleId);
   await File('${stage.path}/manifest.json').writeAsString(jsonEncode({
    'user_id':user.id,'ensemble_id':ensembleId,'name':e['name'],'director':director,
    'default_part':pref?['default_part']??(instruments.isEmpty?null:instruments.first),'assigned_parts':instruments,
-   'parts':rows,'expires_at':DateTime.now().add(const Duration(days:7)).toIso8601String()
+   'parts':rows,'director_keys':keys,'expires_at':DateTime.now().add(const Duration(days:7)).toIso8601String()
   }),flush:true);
   if(await backup.exists())await backup.delete(recursive:true);
   if(await target.exists())await target.rename(backup.path);
@@ -158,6 +162,7 @@ class OfflineHost{
  ServerSocket? server;
  String? song;
  int command=0;
+ Uint8List? signedState;
  final Set<Socket> _clients={};
  OfflineHost(this.pack);
  Future<List<String>> start() async{
@@ -178,12 +183,13 @@ class OfflineHost{
    final req=jsonDecode(await _readLine(s)) as Map<String,dynamic>;
    final nonce=req['nonce'];
    if(!pack.valid||nonce is! String||!RegExp(r'^[0-9a-f]{32}$').hasMatch(nonce)||req['ensemble']!=pack.ensembleId||req['mac'] is! String||!_equal(req['mac'] as String,_mac(secret,'request|$nonce|${pack.ensembleId}')))return;
-   final payload=jsonEncode({'nonce':nonce,'ensemble':pack.ensembleId,'command':command,'song':song});
+   final payload=jsonEncode({'nonce':nonce,'ensemble':pack.ensembleId,'command':command,'song':song,'signed_state':signedState==null?null:base64Encode(signedState!)});
    s.writeln(jsonEncode({'payload':payload,'mac':_mac(secret,'response|$payload')}));
    await s.flush();await s.close().timeout(const Duration(seconds:2));
   }catch(_){}finally{_clients.remove(s);s.destroy();}
  }
  void call(String? id){song=id;command++;}
+ void broadcastSigned(HybridState state,Uint8List bytes){song=state.song;command++;signedState=bytes;}
  Future<void> close() async{for(final s in _clients.toList())s.destroy();_clients.clear();await server?.close();server=null;}
 }
 Future<Map<String,dynamic>> pollOfflineSession(String code,String ensemble) async{
@@ -223,7 +229,7 @@ class _OfflineScreenState extends State<OfflineScreen>{
    ListTile(title:Text(p.name),subtitle:Text('${p.parts.length} PDFs · ${p.director?'Director':'Player'} · expires ${DateTime.parse(p.data['expires_at'] as String).toLocal().toString().split(' ').first}')),
    Wrap(spacing:8,children:[
     OutlinedButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineMusic(pack:p))),child:const Text('Browse downloaded music')),
-    FilledButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_OfflineLive(pack:p))),child:Text(p.director?'Host offline performance':'Join offline performance')),
+    FilledButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineLive(pack:p))),child:Text(p.director?'Host offline performance':'Join offline performance')),
    ]),
   ])),
  ]));
@@ -250,10 +256,10 @@ class _OfflineMusicState extends State<OfflineMusic>{
   ]));
  }
 }
-class _OfflineLive extends StatefulWidget{
+class OfflineLive extends StatefulWidget{
  final OfflinePack pack;
- const _OfflineLive({required this.pack});
- @override State<_OfflineLive> createState()=>_OfflineLiveState();
+ const OfflineLive({required this.pack});
+ @override State<OfflineLive> createState()=>_OfflineLiveState();
 }
 class _OfflineLiveState extends State<_OfflineLive>{
  OfflineHost? host;
