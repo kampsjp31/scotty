@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'live_performance.dart';
+import 'offline.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -53,7 +54,8 @@ class _CloudScreenState extends State<CloudScreen> {
   Future<void> load() async {
     final id=db.auth.currentUser?.id;
     if(id==null)return;
-    final e=await db.from('ensembles').select('id,name').order('name');
+    final e=await db.from('ensembles').select('id,name,owner_id').order('name');
+    if(db.auth.currentUser?.id==id)await bindOfflineAccount(id);
     final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
     final m=await db.from('memberships').select('ensemble_id,instrument,instruments').eq('user_id',id);
     final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);
@@ -162,15 +164,16 @@ class _CloudScreenState extends State<CloudScreen> {
         TextButton(onPressed:busy?null:()=>auth(true),child:const Text('Create test account by email')),
       ]else...[
         Text(user.email??'Signed in'),
-        TextButton(onPressed:busy?null:()=>run(()async{await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];preferences=[];});}),child:const Text('Sign out')),
+        TextButton(onPressed:busy?null:()=>run(()async{await clearOfflinePacks();await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];preferences=[];});}),child:const Text('Sign out')),
         TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
         FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble')),
         OutlinedButton.icon(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh),label:const Text('Refresh assigned music')),
-        const Text('Cloud music requires an internet connection in this version.'),
+        const Text('Prepare an offline pack before traveling. Downloaded music is available for seven days through Offline performances.'),
         if(ensembles.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No ensembles yet. Ask your director for an invitation.')),
         for(final e in ensembles)...[
           const SizedBox(height:20),
           Text(e['name'] as String,style:Theme.of(context).textTheme.titleLarge),
+          OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,e['id'] as String,(s){if(mounted)setState(()=>status=s);})),icon:const Icon(Icons.download),label:const Text('Prepare offline music')),
           for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))...[
             Text('Director assignments: '+(m['instruments'] as List).join(', ')),
             if(defaultChoices(m).isNotEmpty) DropdownButtonFormField<String>(
