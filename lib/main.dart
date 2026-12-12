@@ -41,7 +41,8 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
   if(mounted)setState(()=>directorAllowed=false);
   if(user==null)return;
   try{final row=await Supabase.instance.client.from('director_roles').select('role').eq('user_id',user).maybeSingle();
-   if(mounted&&token==roleEpoch&&uid==user)setState(()=>directorAllowed=row!=null);
+   final staff=await Supabase.instance.client.from('memberships').select('ensemble_id').eq('user_id',user).eq('member_type','staff').limit(1);
+   if(mounted&&token==roleEpoch&&uid==user)setState(()=>directorAllowed=row!=null||staff.isNotEmpty);
   }catch(_){}
  }
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);if(scottyCloudReady){roleSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((_)=>unawaited(refreshRole()),onError:(Object _){});unawaited(refreshRole());}}
