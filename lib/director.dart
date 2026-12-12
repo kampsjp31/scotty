@@ -1,3 +1,5 @@
+import 'hybrid.dart';
+import 'dart:math';
 import 'performance_display.dart';
 import 'dart:async';
 import 'dart:io';
@@ -103,7 +105,12 @@ class _DirectorScreenState extends State<DirectorScreen>{
  }
  Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false,String? name}) async{
   if(!canCall)throw StateError('Only directors can call songs.');
-  await db.from('performance_state').upsert({'ensemble_id':selected,'active':active,'song_id':song?['id'],'title':song?['title'],'category':song?['category'],'next_song_id':null,'performance_name':name??performance?['performance_name']??'Performance'},onConflict:'ensemble_id');
+  final fresh=await db.from('performance_state').select('sync_version,performance_name').eq('ensemble_id',selected).maybeSingle();
+  final command=newCommandId();
+  final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?);
+  final result=await db.rpc('publish_scotty_state',params:state.rpcArgs());
+  final row=result is List?result.first:result;
+  if(row is! Map||row['command_id']!=command)throw StateError('Another director changed the performance. Refresh and retry.');
   await detail();status(song==null?(active?'Waiting for a piece':'Performance ended'):'Called ${song['title']}');
   if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
  }
@@ -134,6 +141,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Future<void> queueSong(Map<String,dynamic>? song) async{
   if(!canCall)throw StateError('Only directors can queue songs.');
   if(performance?['active']!=true)throw StateError('Start a named performance first.');
+  if(song?['id']==performance?['next_song_id'])return;
   await db.from('performance_state').update({'next_song_id':song?['id']}).eq('ensemble_id',selected).select('ensemble_id').single();
   await detail();
  }
