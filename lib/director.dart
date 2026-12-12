@@ -1,0 +1,198 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'offline.dart';
+
+class DirectorScreen extends StatefulWidget{
+ const DirectorScreen({super.key});
+ @override State<DirectorScreen> createState()=>_DirectorScreenState();
+}
+class _DirectorScreenState extends State<DirectorScreen>{
+ final db=Supabase.instance.client;
+ StreamSubscription<AuthState>? auth;
+ List<Map<String,dynamic>> ensembles=[],songs=[],parts=[],members=[],invites=[];
+ Map<String,dynamic>? performance;
+ String? ensemble;
+ String message='',query='';
+ bool busy=false;
+ int tab=0;
+ @override void initState(){
+  super.initState();
+  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){setState((){ensembles=[];songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
+  unawaited(run(load));
+ }
+ @override void dispose(){auth?.cancel();super.dispose();}
+ Future<void> run(Future<void> Function() fn) async{
+  if(busy||!mounted)return;
+  setState((){busy=true;message='';});
+  try{await fn();}catch(e){if(mounted)setState(()=>message=e.toString());}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ void status(String s){if(mounted)setState(()=>message=s);}
+ String get selected=>ensemble??(throw StateError('Select an ensemble first.'));
+ Future<void> load() async{
+  final uid=db.auth.currentUser?.id;
+  if(uid==null){status('Sign in from Ensembles first.');return;}
+  final rows=await db.from('ensembles').select('id,name').eq('owner_id',uid).order('name');
+  if(!mounted||db.auth.currentUser?.id!=uid)return;
+  setState((){ensembles=List<Map<String,dynamic>>.from(rows);if(!ensembles.any((e)=>e['id']==ensemble))ensemble=ensembles.isEmpty?null:ensembles.first['id'] as String;});
+  await detail();
+ }
+ Future<void> detail() async{
+  final e=ensemble,uid=db.auth.currentUser?.id;
+  if(e==null||uid==null)return;
+  final s=await db.from('songs').select('id,title,category').eq('ensemble_id',e).order('title');
+  final p=<Map<String,dynamic>>[];
+  for(int offset=0;;offset+=200){
+   final page=await db.from('parts').select('id,song_id,title,category,instrument,object_path,source_filename').eq('ensemble_id',e).order('id').range(offset,offset+199);
+   p.addAll(List<Map<String,dynamic>>.from(page));if(page.length<200)break;
+  }
+  final m=await db.from('memberships').select('user_id,display_name,email,instruments').eq('ensemble_id',e);
+  final i=await db.from('invites').select('code,display_name,email,instruments,expires_at').eq('ensemble_id',e);
+  final state=await db.from('performance_state').select('active,song_id,title,category').eq('ensemble_id',e).maybeSingle();
+  if(!mounted||ensemble!=e||db.auth.currentUser?.id!=uid)return;
+  setState((){songs=List<Map<String,dynamic>>.from(s);parts=p;members=List<Map<String,dynamic>>.from(m);invites=List<Map<String,dynamic>>.from(i);performance=state;});
+ }
+ Future<List<String>?> fields(String title,List<String> labels,List<String> values,{List<int>? limits}) async{
+  final ctrls=values.map((v)=>TextEditingController(text:v)).toList();
+  try{return await showDialog<List<String>>(context:context,builder:(ctx)=>AlertDialog(title:Text(title),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[for(int i=0;i<labels.length;i++)TextField(controller:ctrls[i],maxLength:limits?[i],decoration:InputDecoration(labelText:labels[i]))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,ctrls.map((c)=>c.text.trim()).toList()),child:const Text('Save'))]));}finally{for(final c in ctrls)c.dispose();}
+ }
+ Future<bool> confirm(String title,String text) async=>await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text(title),content:Text(text),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Continue'))]))??false;
+ List<String> instruments(String text){
+  final p=text.split(';').map((s)=>s.trim()).where((s)=>s.isNotEmpty).toSet().toList();
+  if(p.isEmpty||p.length>20||p.any((s)=>s.length>100))throw StateError('Enter 1–20 instrument labels separated by semicolons.');
+  return p;
+ }
+ Future<void> create() async{
+  final f=await fields('Create ensemble',['Ensemble name'],[''],limits:[120]);if(f==null||f.first.isEmpty)return;
+  final e=await db.from('ensembles').insert({'name':f.first}).select('id').single();ensemble=e['id'] as String;await load();
+ }
+ Future<void> activeGuard(String id) async{
+  final p=await db.from('performance_state').select('active,song_id').eq('ensemble_id',selected).maybeSingle();
+  if(p?['active']==true&&p?['song_id']==id)throw StateError('Call another song or end the performance before editing this song.');
+ }
+ List<Map<String,dynamic>> songParts(String id)=>parts.where((p)=>p['song_id']==id).toList()..sort((a,b)=>(a['instrument'] as String).compareTo(b['instrument'] as String));
+ Future<void> viewPart(Map<String,dynamic> p) async{
+  final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String);
+  if(!mounted)return;
+  await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.data(bytes,sourceName:p['id'] as String))));
+ }
+ Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false}) async{
+  await db.from('performance_state').upsert({'ensemble_id':selected,'active':active,'song_id':song?['id'],'title':song?['title'],'category':song?['category']},onConflict:'ensemble_id');
+  await detail();status(song==null?(active?'Waiting for a piece':'Performance ended'):'Called ${song['title']}');
+  if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>p['instrument']=='Score',orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
+ }
+ Future<void> editSong(Map<String,dynamic> s) async{
+  await activeGuard(s['id'] as String);
+  final f=await fields('Edit song',['Title','Category'],[s['title'] as String,s['category'] as String],limits:[200,100]);if(f==null)return;
+  if(f.any((x)=>x.isEmpty))throw StateError('Title and category are required.');
+  await db.from('songs').update({'title':f[0],'category':f[1]}).eq('ensemble_id',selected).eq('id',s['id']).select('id').single();await detail();status('Song updated.');
+ }
+ Future<void> removePart(Map<String,dynamic> p) async{
+  await db.storage.from('scotty-music').remove([p['object_path'] as String]);
+  await db.from('parts').delete().eq('ensemble_id',selected).eq('id',p['id']).select('id').single();
+ }
+ Future<void> removeSong(Map<String,dynamic> s) async{
+  await activeGuard(s['id'] as String);
+  if(!await confirm('Remove song?','Permanently delete ${s['title']} and every PDF in the song?'))return;
+  try{for(final p in songParts(s['id'] as String))await removePart(p);await db.from('songs').delete().eq('ensemble_id',selected).eq('id',s['id']).select('id').single();}finally{await detail();}
+ }
+ Future<void> editPart(Map<String,dynamic> p) async{
+  await activeGuard(p['song_id'] as String);
+  final f=await fields('Edit part',['Instrument label'],[p['instrument'] as String],limits:[100]);if(f==null||f[0].isEmpty)return;
+  if(songParts(p['song_id'] as String).any((x)=>x['id']!=p['id']&&(x['instrument'] as String).toLowerCase()==f[0].toLowerCase()))throw StateError('This song already has that instrument.');
+  if(f[0]=='All'&&p['instrument']!='All'&&!await confirm('Share with all?','Every ensemble member will have access to this PDF.'))return;
+  await db.from('parts').update({'instrument':f[0]}).eq('ensemble_id',selected).eq('id',p['id']).select('id').single();await detail();
+ }
+ Future<void> upload(Map<String,dynamic>? song) async{
+  if(song!=null)await activeGuard(song['id'] as String);
+  final picked=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf']);if(picked==null)return;
+  final file=picked.files.single;if(file.path==null||file.size>26214400)throw StateError('Choose a PDF under 25 MB.');
+  final f=await fields('Upload authorized PDF',song==null?['Title','Category','Instrument']:['Instrument'],song==null?[file.name.replaceFirst(RegExp(r'\.pdf$',caseSensitive:false),''),'Repertoire','']:[''],limits:song==null?[200,100,100]:[100]);
+  if(f==null||f.any((x)=>x.isEmpty))return;
+  if(!await confirm('Distribution permission','I have permission to distribute this PDF digitally.'))return;
+  final bytes=await File(file.path!).readAsBytes();
+  if(bytes.length<5||bytes.length>26214400||String.fromCharCodes(bytes.take(5))!='%PDF-')throw StateError('Invalid PDF.');
+  final instrument=f.last;
+  if(song==null){final matching=await db.from('songs').select('id,title,category').eq('ensemble_id',selected).eq('title',f[0]).eq('category',f[1]).maybeSingle();song=matching;}
+  if(song!=null){await activeGuard(song['id'] as String);if(songParts(song['id'] as String).any((p)=>(p['instrument'] as String).toLowerCase()==instrument.toLowerCase()))throw StateError('This song already has that instrument.');}
+  final p=await db.from('parts').insert({'ensemble_id':selected,'song_id':song?['id'],'title':song?['title']??f[0],'category':song?['category']??f[1],'instrument':instrument,'source_filename':file.name.length>500?file.name.substring(0,500):file.name}).select('id,object_path').single();
+  try{await db.storage.from('scotty-music').uploadBinary(p['object_path'] as String,bytes,fileOptions:const FileOptions(contentType:'application/pdf'));}
+  catch(e){await db.storage.from('scotty-music').remove([p['object_path'] as String]);await db.from('parts').delete().eq('id',p['id']);rethrow;}
+  await detail();status('Part uploaded.');
+ }
+ Future<void> editPlayer(Map<String,dynamic>? p,{bool pending=true}) async{
+  final f=await fields(p==null?'Invite player':'Edit player',pending?['Name','Email (optional)','Parts separated by semicolons']:['Name','Parts separated by semicolons'],pending?[p?['display_name'] as String? ?? '',p?['email'] as String? ?? '',(p?['instruments'] as List? ?? []).join('; ')]:[p?['display_name'] as String? ?? '',(p?['instruments'] as List? ?? []).join('; ')],limits:pending?[200,320,2000]:[200,2000]);
+  if(f==null)return;final labels=instruments(f.last);
+  final values=<String,dynamic>{'display_name':f[0].isEmpty?null:f[0],'instruments':labels};
+  if(pending){final email=f[1].toLowerCase();if(email.isNotEmpty&&!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email))throw StateError('Invalid email.');values['email']=email.isEmpty?null:email;}
+  if(p==null){
+   if(values['email']!=null&&[...members,...invites].any((p)=>(p['email'] as String?)?.toLowerCase()==values['email']))throw StateError('This email is already on the roster.');
+   await db.from('invites').insert({...values,'ensemble_id':selected,'instrument':labels.first});
+  }else if(pending){await db.from('invites').update(values).eq('ensemble_id',selected).eq('code',p['code']).select('code').single();}
+  else{await db.from('memberships').update(values).eq('ensemble_id',selected).eq('user_id',p['user_id']).select('user_id').single();}
+  await detail();
+ }
+ Future<void> removePlayer(Map<String,dynamic> p,bool pending) async{
+  if(!await confirm('Remove player?','Remove the player or pending invitation from this ensemble?'))return;
+  if(pending)await db.from('invites').delete().eq('ensemble_id',selected).eq('code',p['code']);
+  else await db.from('memberships').delete().eq('ensemble_id',selected).eq('user_id',p['user_id']);
+  await detail();
+ }
+ Future<void> openWebsite() async{
+  if(!await launchUrl(Uri.parse('https://beamschoice.com/scotty/'),mode:LaunchMode.inAppBrowserView))throw StateError('Could not open the director website.');
+ }
+ Future<void> showParts(Map<String,dynamic> s) async{
+  if(!mounted)return;
+  final items=songParts(s['id'] as String);
+  final choice=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,builder:(ctx)=>SafeArea(child:SizedBox(height:MediaQuery.of(ctx).size.height*0.65,child:ListView(children:[ListTile(title:Text(s['title'] as String),subtitle:const Text('Choose a PDF or manage a part')),for(final p in items)ListTile(title:Text(p['instrument'] as String),subtitle:Text(p['source_filename'] as String? ?? ''),onTap:()=>Navigator.pop(ctx,{'action':'view','part':p}),trailing:PopupMenuButton<String>(onSelected:(a)=>Navigator.pop(ctx,{'action':a,'part':p}),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit assignment')),PopupMenuItem(value:'remove',child:Text('Remove PDF'))])),ListTile(leading:const Icon(Icons.add),title:const Text('Add part'),onTap:()=>Navigator.pop(ctx,{'action':'add'}))]))));
+  if(choice==null)return;
+  final p=choice['part'] as Map<String,dynamic>?;
+  switch(choice['action']){
+   case 'view':await viewPart(p!);break;
+   case 'edit':await editPart(p!);break;
+   case 'remove':await activeGuard(s['id'] as String);if(await confirm('Delete PDF?','Permanently remove this instrumental part?')){await removePart(p!);await detail();}break;
+   case 'add':await upload(s);break;
+  }
+ }
+ @override Widget build(BuildContext context){
+  final filtered=songs.where((s)=>('${s['title']} ${s['category']}').toLowerCase().contains(query.toLowerCase()));
+  return Scaffold(appBar:AppBar(title:const Text('Director portal'),actions:[IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+   if(busy)const LinearProgressIndicator(),
+   if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(message)),
+   const Text('Online director tools · Changes sync with the director website.'),
+   if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
+   if(db.auth.currentUser!=null)...[
+    DropdownButton<String>(isExpanded:true,value:ensemble,items:ensembles.map((e)=>DropdownMenuItem(value:e['id'] as String,child:Text(e['name'] as String))).toList(),hint:const Text('Choose ensemble'),onChanged:busy?null:(v){setState(()=>ensemble=v);unawaited(run(detail));}),
+    OutlinedButton(onPressed:busy?null:()=>run(create),child:const Text('Create ensemble')),
+    if(ensemble!=null)...[
+     SegmentedButton<int>(segments:const [ButtonSegment(value:0,label:Text('Live'),icon:Icon(Icons.sensors)),ButtonSegment(value:1,label:Text('Library'),icon:Icon(Icons.library_music)),ButtonSegment(value:2,label:Text('Players'),icon:Icon(Icons.groups))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
+     if(tab==0)...[
+      Text(performance?['active']==true?'Live: ${performance?['title']??'waiting for a piece'}':'Performance stopped'),
+      Wrap(spacing:8,children:[FilledButton(onPressed:busy?null:()=>run(()=>call(null)),child:const Text('Start / standby')),OutlinedButton(onPressed:busy?null:()=>run(()=>call(null,active:false)),child:const Text('End'))]),
+     ],
+     if(tab==0||tab==1)...[
+      TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(labelText:'Search repertoire')),
+      if(tab==1)FilledButton.icon(onPressed:busy?null:()=>run(()=>upload(null)),icon:const Icon(Icons.upload_file),label:const Text('Upload PDF')),
+      for(final s in filtered)Card(child:ListTile(title:Text(s['title'] as String),subtitle:Text('${s['category']} · ${songParts(s['id'] as String).length} parts'),onTap:busy?null:()=>run(()=>tab==0?call(s,preview:true):showParts(s)),trailing:tab==0?TextButton(onPressed:busy?null:()=>run(()=>call(s)),child:const Text('Call')):PopupMenuButton<String>(enabled:!busy,onSelected:(a)=>run(()async{switch(a){case 'edit':await editSong(s);break;case 'parts':await showParts(s);break;case 'add':await upload(s);break;case 'remove':await removeSong(s);break;}}),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit song details')),PopupMenuItem(value:'parts',child:Text('Edit parts')),PopupMenuItem(value:'add',child:Text('Add a part')),PopupMenuItem(value:'remove',child:Text('Remove song'))]))),
+     ],
+     if(tab==2)...[
+      FilledButton.icon(onPressed:busy?null:()=>run(()=>editPlayer(null)),icon:const Icon(Icons.person_add),label:const Text('Invite player')),
+      const Text('Joined players'),
+      for(final p in members)ListTile(title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['email']??''}\n${(p['instruments'] as List).join(', ')}'),onTap:busy?null:()=>run(()=>editPlayer(p,pending:false)),trailing:IconButton(onPressed:busy?null:()=>run(()=>removePlayer(p,false)),icon:const Icon(Icons.person_remove))),
+      const Text('Pending invitations'),
+      for(final p in invites)Card(child:Column(children:[ListTile(title:Text((p['display_name']??p['email']??'Pending player') as String),subtitle:Text('${p['email']??''} · ${(p['instruments'] as List).join(', ')}'),onTap:busy?null:()=>run(()=>editPlayer(p))),Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>Clipboard.setData(ClipboardData(text:'Join Scotty: https://beamschoice.com/scotty/download/ — code: ${p['code']}')),child:const Text('Copy invitation')),TextButton(onPressed:busy?null:()=>run(()async{await db.from('invites').update({'expires_at':DateTime.now().toUtc().add(const Duration(days:6,hours:23)).toIso8601String()}).eq('ensemble_id',selected).eq('code',p['code']);await detail();}),child:const Text('Renew')),TextButton(onPressed:busy?null:()=>run(()=>removePlayer(p,true)),child:const Text('Revoke'))])])),
+     ],
+     const Divider(),
+     OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,selected,status)),icon:const Icon(Icons.download),label:const Text('Prepare offline director music')),
+    ],
+    OutlinedButton(onPressed:busy?null:()=>run(openWebsite),child:const Text('Full dashboard · CSV and smart bulk import')),
+   ],
+  ]));
+ }
+}
