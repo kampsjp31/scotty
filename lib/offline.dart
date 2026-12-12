@@ -123,7 +123,7 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
   if(await target.exists())await target.rename(backup.path);
   try{await stage.rename(target.path);}catch(_){if(await backup.exists())await backup.rename(target.path);rethrow;}
   if(await backup.exists())await backup.delete(recursive:true);
-  if(m!=null){try{await db.from('player_readiness').upsert({'ensemble_id':ensembleId,'user_id':user.id,'downloaded_count':rows.length,'downloaded_at':DateTime.now().toUtc().toIso8601String(),'expires_at':DateTime.now().toUtc().add(const Duration(days:7)).toIso8601String()},onConflict:'ensemble_id,user_id');}catch(_){}}
+  if(m!=null){try{await db.from('player_readiness').upsert({'ensemble_id':ensembleId,'user_id':user.id,'downloaded_count':rows.length,'downloaded_at':DateTime.now().toUtc().toIso8601String(),'following':false,'expires_at':DateTime.now().toUtc().add(const Duration(days:7)).toIso8601String()},onConflict:'ensemble_id,user_id');}catch(_){}}
   progress('Offline pack ready: ${rows.length} PDFs · ${(total/1048576).toStringAsFixed(1)} MB · valid for 7 days.');
  }finally{if(await stage.exists())await stage.delete(recursive:true);}
 }
@@ -271,7 +271,8 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  Map<String,String> keys={};
  String? publicKey,shownSong,shownPart,shownCommand,queued;
  bool cloud=false,ble=false,lan=false,cloudBusy=false,radioBusy=false,lanBusy=false,manual=false,immersive=false,blocked=false,foreground=true;
- DateTime? lastBle,lastLan,lastSent,lastCloud,lastPresence;
+ DateTime? lastBle,lastLan,lastSent,lastCloud,lastPresence,lastAuthorization;
+ RealtimeChannel? cloudChannel;
  List<String> codes=[];
  String message='Waiting for director.';
  OfflinePack get pack=>widget.pack;
@@ -295,6 +296,8 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    }else if(call.method=='scanError'&&mounted)setState((){ble=false;message='Bluetooth scan unavailable; internet or manual music still works.';});
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
+  if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(_){if(foreground)unawaited(syncCloud());}).subscribe();}
+  WidgetsBinding.instance.addPostFrameCallback((_){if(valid&&keys.isNotEmpty)unawaited(enableBluetooth());});
   unawaited(syncCloud());
  }
  @override void didChangeAppLifecycleState(AppLifecycleState state){
@@ -305,7 +308,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   if(!mounted||!foreground)return;
   if(!pack.valid||blocked){if(!blocked)setState((){blocked=true;message='Offline pack expired. Refresh online.';shownPart=null;});stopRadios();return;}
   final now=DateTime.now();
-  if(lastCloud==null||now.difference(lastCloud!).inSeconds>=3){lastCloud=now;unawaited(syncCloud());}
+  if(lastCloud==null||now.difference(lastCloud!).inSeconds>=5){lastCloud=now;unawaited(syncCloud());}
   if(pack.director&&(ble||host!=null)&&latest!=null&&(lastSent==null||now.difference(lastSent!).inSeconds>=12))unawaited(sendLocal());
   if(!pack.director&&code.text.trim().isNotEmpty)unawaited(pollLan());
   if(!pack.director&&((ble&&lastBle!=null&&now.difference(lastBle!).inSeconds>25)||(lan&&lastLan!=null&&now.difference(lastLan!).inSeconds>5))){
@@ -326,6 +329,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   cloudBusy=true;
   try{
    final client=db!;
+   if(lastAuthorization==null||DateTime.now().difference(lastAuthorization!).inSeconds>=20){
    final ensemble=await client.from('ensembles').select('owner_id').eq('id',pack.ensembleId).maybeSingle().timeout(const Duration(seconds:4));
    final membership=await client.from('memberships').select('member_type,instruments').eq('ensemble_id',pack.ensembleId).eq('user_id',account).maybeSingle().timeout(const Duration(seconds:4));
    if(!valid)return;
@@ -337,6 +341,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     setState((){blocked=true;shownPart=null;message='Assignments changed. Refresh downloaded music.';});stopRadios();return;
    }
    keys=await trustedDirectorKeys(client,pack.ensembleId).timeout(const Duration(seconds:4));
+   if(!valid)return;lastAuthorization=DateTime.now();}
    if(!valid)return;
    final row=await client.from('performance_state').select('active,song_id,next_song_id,command_id,performance_name,sync_version').eq('ensemble_id',pack.ensembleId).maybeSingle().timeout(const Duration(seconds:4));
    if(!valid)return;
@@ -361,8 +366,8 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   setState((){
    latest=state;
    if(pack.director){name.text=state.name;queued=state.next;}
-   if(!manual&&shownCommand!=state.command){showSong(state.active?state.song:null,state.command);}
    message=state.active?'Following performance':'Performance ended';
+   if(!manual&&shownCommand!=state.command){showSong(state.active?state.song:null,state.command);}
   });
   if(pack.director){lastSent=null;unawaited(sendLocal());}
  }
@@ -449,7 +454,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   if(director){if(latest?.active!=true){setState(()=>message='Start a named performance first.');return;}updateState(active:true,song:latest?.song,next:id);}
   else{setState((){manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
  }
- @override void dispose(){clock?.cancel();WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
+ @override void dispose(){clock?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
  @override Widget build(BuildContext context){
   final p=options.where((p)=>p['id']==shownPart).firstOrNull;
   final linked=lastBle!=null||lan||cloud;
@@ -477,6 +482,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
       Expanded(child:Text(blocked?message:manual?'Manual mode':pack.director?(latest?.name??'No performance started'):next!=null?'Up next: $next':linked?'Following director':'No connection · last music retained',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
       if(options.length>1)PopupMenuButton<String>(onSelected:(id)=>setState(()=>shownPart=id),itemBuilder:(_)=>options.map((p)=>PopupMenuItem(value:p['id'] as String,child:Text(p['instrument'] as String))).toList(),child:Text('${p?['instrument']??'Part'} ▾',style:Theme.of(context).textTheme.bodySmall)),
      ])),
+     if(message.startsWith('Called song')||message.startsWith('Bluetooth unavailable')||message.startsWith('Bluetooth/local broadcast error'))Text(message,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
      if(pack.director)Wrap(spacing:6,children:[
       if(latest?.active!=true)FilledButton(onPressed:namePerformance,child:const Text('Start')),
       if(latest?.active==true)...[OutlinedButton(onPressed:()=>selectSong(director:true),child:Text(next==null?'Find next tune':'Next: $next',overflow:TextOverflow.ellipsis)),FilledButton(onPressed:latest?.next==null?null:()=>updateState(active:true,song:latest!.next,launch:true),child:const Text('Launch'))],
