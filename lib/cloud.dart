@@ -55,7 +55,7 @@ class _CloudScreenState extends State<CloudScreen> {
     if(id==null)return;
     final e=await db.from('ensembles').select('id,name').order('name');
     final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
-    final m=await db.from('memberships').select('ensemble_id,instrument').eq('user_id',id);
+    final m=await db.from('memberships').select('ensemble_id,instrument,instruments').eq('user_id',id);
     if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);});
   }
   Future<void> refresh()=>run(load);
@@ -146,7 +146,7 @@ class _CloudScreenState extends State<CloudScreen> {
           const SizedBox(height:20),
           Text(e['name'] as String,style:Theme.of(context).textTheme.titleLarge),
           for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))
-            Text('Assigned instrument: '+(m['instrument'] as String)),
+            Text('Assigned parts: '+(m['instruments'] as List).join(', ')),
           if(memberships.any((m)=>m['ensemble_id']==e['id']))
             FilledButton.icon(onPressed:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String))),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
           if(!parts.any((p)=>p['ensemble_id']==e['id']))
