@@ -109,7 +109,7 @@ async function previewLive(){
 async function writeLive(active,g=null){
   const e=selected();
   if(!canCall())throw Error('Only directors can call pieces.');if(liveEnsemble!==e)throw Error('Refresh the selected ensemble before calling a piece.');
-  const fresh=check(await db.from('performance_state').select('sync_version').eq('ensemble_id',e).maybeSingle());const command=crypto.randomUUID();const state=check(await db.rpc('publish_scotty_state',{p_ensemble:e,p_active:active,p_song:g?.song_id??null,p_next:null,p_name:val('performanceName')||'Performance',p_command:command,p_version:Math.max(Date.now(),Number(fresh?.sync_version||0)+1)}));if(state.command_id!==command)throw Error('Another director changed the performance. Refresh and try again.');
+  const fresh=check(await db.from('performance_state').select('sync_version').eq('ensemble_id',e).maybeSingle());const command=crypto.randomUUID();const result=check(await db.rpc('publish_scotty_state',{p_ensemble:e,p_active:active,p_song:g?.song_id??null,p_next:null,p_name:val('performanceName')||'Performance',p_command:command,p_version:Math.max(Date.now(),Number(fresh?.sync_version||0)+1)}));const state=Array.isArray(result)?result[0]:result;if(state?.command_id!==command)throw Error('Another director changed the performance. Refresh and try again.');
   resetPreview();liveState=state;renderLiveState();
 }
 async function callLive(g){
