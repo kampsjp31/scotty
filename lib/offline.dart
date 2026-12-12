@@ -131,15 +131,19 @@ bool _privateIPv4(String address){
 String _mac(String key,String text)=>Hmac(sha256,utf8.encode(key)).convert(utf8.encode(text)).toString();
 bool _equal(String a,String b){if(a.length!=b.length)return false;int diff=0;for(int i=0;i<a.length;i++){diff|=a.codeUnitAt(i)^b.codeUnitAt(i);}return diff==0;}
 Future<String> _readLine(Socket socket) async{
- final buf=<int>[];
- await for(final chunk in socket.timeout(const Duration(seconds:4))){
-  for(final b in chunk){
-   if(b==10)return utf8.decode(buf);
+ final buf=<int>[],done=Completer<String>();
+ final timer=Timer(const Duration(seconds:4),(){if(!done.isCompleted)done.completeError(TimeoutException('Local connection timed out.'));});
+ // Keep the read subscription until the caller closes the socket, so the
+ // server can still write its authenticated reply after receiving a request.
+ socket.listen((chunk){
+  if(done.isCompleted)return;
+  try{for(final b in chunk){
+   if(b==10){done.complete(utf8.decode(buf));return;}
    if(buf.length>=8192)throw StateError('Message too large.');
    buf.add(b);
-  }
- }
- throw StateError('Connection closed.');
+  }}catch(e){if(!done.isCompleted)done.completeError(e);}
+ },onError:(Object e){if(!done.isCompleted)done.completeError(e);},onDone:(){if(!done.isCompleted)done.completeError(StateError('Connection closed.'));});
+ try{return await done.future;}finally{timer.cancel();}
 }
 class OfflineHost{
  final OfflinePack pack;
@@ -169,7 +173,7 @@ class OfflineHost{
    if(!pack.valid||nonce is! String||!RegExp(r'^[0-9a-f]{32}$').hasMatch(nonce)||req['ensemble']!=pack.ensembleId||req['mac'] is! String||!_equal(req['mac'] as String,_mac(secret,'request|$nonce|${pack.ensembleId}')))return;
    final payload=jsonEncode({'nonce':nonce,'ensemble':pack.ensembleId,'command':command,'song':song});
    s.writeln(jsonEncode({'payload':payload,'mac':_mac(secret,'response|$payload')}));
-   await s.flush();
+   await s.flush();await s.close().timeout(const Duration(seconds:2));
   }catch(_){}finally{_clients.remove(s);s.destroy();}
  }
  void call(String? id){song=id;command++;}
@@ -276,7 +280,7 @@ class _OfflineLiveState extends State<_OfflineLive>{
  Future<void> join() async{try{await _allowLocalNetwork();}catch(e){if(mounted)setState(()=>message=e.toString());return;}if(!mounted)return;timer?.cancel();setState((){following=true;command=null;connected=false;});unawaited(poll());timer=Timer.periodic(const Duration(seconds:1),(_)=>unawaited(poll()));}
  @override void dispose(){timer?.cancel();if(host!=null)unawaited(host!.close());code.dispose();search.dispose();super.dispose();}
  @override Widget build(BuildContext context){
-  final selected=options.where((p)=>p['id']==part).firstOrNull;
+  final selected=pack.valid?options.where((p)=>p['id']==part).firstOrNull:null;
   return Scaffold(appBar:AppBar(title:Text(selected?['title'] as String? ?? pack.name)),body:Column(children:[
    Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     Text(message),
