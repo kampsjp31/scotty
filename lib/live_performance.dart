@@ -69,7 +69,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
         .eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle();
       if(!allowed)return;
       if(membership==null){reset('You no longer have access to this ensemble.');return;}
-      final state=await db.from('performance_state').select('active,title,category,command_id')
+      final state=await db.from('performance_state').select('active,title,category,command_id,song_id')
         .eq('ensemble_id',widget.ensembleId).maybeSingle();
       if(!allowed)return;
       if(!online)setState(()=>online=true);
@@ -85,9 +85,10 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(id==commandId)return;
       final token=++generation;
       final selected=state['title'] as String;
-      final category=state['category'] as String;
+      final songId=state['song_id'] as String?;
+      if(songId==null){setState(()=>message='The director needs to call a song again.');return;}
       setState((){commandId=id;title=selected;partLabel=null;currentPartId=null;pdf=null;message='Loading your part…';});
-      unawaited(loadPart(token,selected,category,membership['instrument'] as String));
+      unawaited(loadPart(token,songId,membership['instrument'] as String));
     }catch(_){
       if(mounted)setState((){online=false;if(pdf==null)message='Connection interrupted. Scotty will retry automatically.';});
     }finally{
@@ -95,10 +96,10 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(checkAgain && mounted && foreground){checkAgain=false;unawaited(sync());}
     }
   }
-  Future<void> loadPart(int token,String selected,String category,String instrument) async {
+  Future<void> loadPart(int token,String songId,String instrument) async {
     try{
       final rows=await db.from('parts').select('id,title,instrument,object_path')
-        .eq('ensemble_id',widget.ensembleId).eq('title',selected).eq('category',category).order('id');
+        .eq('ensemble_id',widget.ensembleId).eq('song_id',songId).order('id');
       if(!allowed || token!=generation)return;
       final exact=rows.where((p)=>p['instrument']==instrument).toList();
       final shared=rows.where((p)=>p['instrument']=='All').toList();
