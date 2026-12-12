@@ -8,7 +8,7 @@
 <p>Students open their ensemble and tap Follow live performance. Call any piece to send its matching part to every following device. Students turn their own pages.</p>
 <p id="liveStatus" role="status" aria-live="polite">Choose an ensemble.</p>
 <label>Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label><button id="liveStart">Start / wait for piece</button> <button id="liveStop">End performance</button>
-<h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button><h3>Find next tune</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
+<p id="readinessSummary" role="status"></p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared Android device and enable the desired transport. The website can continue queuing and launching songs.</p><h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button><h3>Find next tune</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
 <div id="liveSongs"></div>
 <div id="livePreviewArea" hidden><h3>Director's music</h3><label>View <select id="livePreviewPart"></select></label> <button id="livePreviewButton">Load PDF</button>
 <p id="livePreviewStatus" role="status"></p><a id="livePdfLink" target="_blank" rel="noopener" hidden style="color:#91b5ff">Open PDF in another tab</a>
@@ -133,7 +133,7 @@ window.addEventListener('pagehide',()=>{if(previewUrl)URL.revokeObjectURL(previe
 async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();rosterPending=[];rosterMembers=[];renderRoster();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
 const pending=check(await db.from('invites').select('*').eq('ensemble_id',e).order('expires_at',{ascending:false}));
 const members=check(await db.from('memberships').select('*').eq('ensemble_id',e));
-const prefs=check(await db.from('player_preferences').select('user_id,default_part').eq('ensemble_id',e));for(const m of members)m.default_part=prefs.find(p=>p.user_id===m.user_id)?.default_part||null;
+const prefs=check(await db.from('player_preferences').select('user_id,default_part').eq('ensemble_id',e));const readiness=check(await db.from('player_readiness').select('*').eq('ensemble_id',e));for(const m of members){m.default_part=prefs.find(p=>p.user_id===m.user_id)?.default_part||null;m.readiness=readiness.find(r=>r.user_id===m.user_id)||null;}renderReadiness(members);
 rosterPending=pending;rosterMembers=members;renderRoster();
 const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));
 await loadLive(e,catalog,members);await refreshSongChoices(e);renderLibrary();
@@ -351,8 +351,8 @@ function renderLibrary(){
 async function guardLibrarySong(song){
  const e=selected();
  if(!songChoices.some(x=>x.id===song.id)||liveEnsemble!==e)throw Error('Refresh the selected ensemble before editing.');
- const current=check(await db.from('performance_state').select('active,song_id').eq('ensemble_id',e).maybeSingle());
- if(current?.active&&current.song_id===song.id)throw Error('This song is currently live. Call another piece or end the performance before editing or removing it.');
+ const current=check(await db.from('performance_state').select('active,song_id,next_song_id').eq('ensemble_id',e).maybeSingle());
+ if(current?.active&&(current.song_id===song.id||current.next_song_id===song.id))throw Error('This song is currently live. Call another piece or end the performance before editing or removing it.');
  return e;
 }
 function editLibrarySong(song){
@@ -454,10 +454,13 @@ function cleanEmail(v){
  return e||null;
 }
 function existingEmail(email){return email&&[...rosterMembers,...rosterPending].some(x=>x.email?.toLowerCase()===email);}
+function packReady(p){return (p.readiness?.downloaded_count||0)>0&&new Date(p.readiness.expires_at)>new Date();}
+function followingNow(p){return p.readiness?.following===true&&Date.now()-new Date(p.readiness.last_seen).getTime()<40000;}
+function renderReadiness(members){$('readinessSummary').textContent=members.filter(packReady).length+'/'+members.length+' report downloaded music · '+members.filter(followingNow).length+' recently following online. Offline-only status is not confirmed.';}
 function playerPanel(p,pending){
  const wrapper=libEl('div','','lib-part'),menu=document.createElement('details'),summary=document.createElement('summary');summary.textContent=(p.display_name||p.email||'Unnamed player')+' · '+(p.member_type||'member')+'  ⋮';menu.append(summary);wrapper.append(menu);const d=libEl('div','','lib-part');menu.append(d);
  d.append(libEl('p',(p.email||'No email recorded')+' · '+(pending?(new Date(p.expires_at)<=new Date()?'Expired invitation':'Invited — not joined'):'Joined')));
- const groups=[...new Set((p.instruments||[p.instrument]).map(partSection).filter(Boolean))];if(groups.length)d.append(libEl('small','Section access: '+groups.join(', ')));if(!pending&&p.default_part)d.append(libEl('p','Player default: '+p.default_part));
+ const groups=[...new Set((p.instruments||[p.instrument]).map(partSection).filter(Boolean))];if(groups.length)d.append(libEl('small','Section access: '+groups.join(', ')));if(!pending&&p.default_part)d.append(libEl('p','Player default: '+p.default_part));if(!pending)d.append(libEl('p',(packReady(p)?'Downloaded music reported ready':'No current download report')+' · '+(followingNow(p)?'Following online recently':'Online following not reported')));
  const name=libInput(d,'Name',p.display_name||'',200);
  const type=document.createElement('select');for(const v of ['director','staff','section leader','member']){const o=document.createElement('option');o.value=v;o.textContent=v;type.append(o);}type.value=p.member_type||'member';const typeLabel=libEl('label','Member type ');typeLabel.append(type);d.append(typeLabel);
  const instruments=libInput(d,'Assigned parts (semicolon-separated)',(p.instruments||[p.instrument]).join('; '),2000);
@@ -534,5 +537,15 @@ bind('rosterImport',async()=>{
  rosterDraft=[];$('rosterFile').value='';$('rosterPreview').replaceChildren();await detail();msg(rows.length+' invitations created. Copy and share each code individually.');
 });
 
+// Read shared performance changes without resetting an open score on queue updates.
+setInterval(async()=>{if(busy||!user||$('workspace').hidden||!liveEnsemble||$('liveSection').hidden)return;const e=liveEnsemble;
+ try{const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title').eq('ensemble_id',e).maybeSingle());
+ if(busy||!user||liveEnsemble!==e)return;
+ const changed=state?.command_id!==liveState?.command_id,metadata=state?.next_song_id!==liveState?.next_song_id||state?.performance_name!==liveState?.performance_name;
+ if(changed||metadata){if(changed)resetPreview();liveState=state;renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();}
+ const readiness=check(await db.from('player_readiness').select('*').eq('ensemble_id',e));if(liveEnsemble!==e||busy)return;
+ for(const m of liveMembers)m.readiness=readiness.find(r=>r.user_id===m.user_id)||null;renderReadiness(liveMembers);
+ }catch(_){}
+},4000);
 run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
 </script></html>
