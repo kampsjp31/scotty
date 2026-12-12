@@ -61,6 +61,8 @@ class _CloudScreenState extends State<CloudScreen> {
     final m=await db.from('memberships').select('ensemble_id,instrument,instruments').eq('user_id',id);
     final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);
     if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);});
+    // Refresh downloaded repertoire on sign-in or explicit refresh; existing PDFs are reused.
+    for(final ensemble in e){if(!mounted||db.auth.currentUser?.id!=id)return;try{await prepareOfflinePack(db,ensemble['id'] as String,(s){if(mounted)setState(()=>status=s);});}catch(_){if(mounted)setState(()=>status='Some music could not be downloaded. Retry offline preparation before performance.');}}
   }
   List<String> defaultChoices(Map<String,dynamic> m){
     final assigned=List<String>.from(m['instruments'] as List);
@@ -169,7 +171,7 @@ class _CloudScreenState extends State<CloudScreen> {
         TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
         FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble')),
         OutlinedButton.icon(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh),label:const Text('Refresh assigned music')),
-        const Text('Prepare an offline pack before traveling. Downloaded music is available for seven days through Offline performances.'),
+        const Text('Authorized music downloads automatically on refresh. Find downloaded parts in My Music. Packs are valid for seven days; refresh before a performance.'),
         if(ensembles.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No ensembles yet. Ask your director for an invitation.')),
         for(final e in ensembles)...[
           const SizedBox(height:20),
@@ -188,10 +190,7 @@ class _CloudScreenState extends State<CloudScreen> {
           ],
           if(memberships.any((m)=>m['ensemble_id']==e['id']))
             FilledButton.icon(onPressed:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String))),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
-          if(!parts.any((p)=>p['ensemble_id']==e['id']))
-            const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('No assigned music yet.')),
-          for(final p in parts.where((p)=>p['ensemble_id']==e['id']))
-            Card(child:ListTile(leading:const Icon(Icons.picture_as_pdf),title:Text(p['title'] as String),subtitle:Text("${p['instrument']} • ${p['category']}"),onTap:busy?null:()=>open(p))),
+
         ],
       ],
     ]);
