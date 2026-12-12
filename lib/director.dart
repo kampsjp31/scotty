@@ -1,3 +1,4 @@
+import 'edit_fields.dart';
 import 'hybrid.dart';
 import 'dart:math';
 import 'performance_display.dart';
@@ -74,8 +75,9 @@ class _DirectorScreenState extends State<DirectorScreen>{
   setState((){songs=List<Map<String,dynamic>>.from(s);parts=p;members=List<Map<String,dynamic>>.from(m);invites=List<Map<String,dynamic>>.from(i);performance=state;});
  }
  Future<List<String>?> fields(String title,List<String> labels,List<String> values,{List<int>? limits}) async{
-  final ctrls=values.map((v)=>TextEditingController(text:v)).toList();
-  try{return await showDialog<List<String>>(context:context,builder:(ctx)=>AlertDialog(title:Text(title),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[for(int i=0;i<labels.length;i++)TextField(controller:ctrls[i],maxLength:limits?[i],decoration:InputDecoration(labelText:labels[i]))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,ctrls.map((c)=>c.text.trim()).toList()),child:const Text('Save'))]));}finally{for(final c in ctrls)c.dispose();}
+  if(!mounted)return null;
+  final result=await editFields(context,title,labels,values,limits:limits);
+  return mounted?result:null;
  }
  Future<bool> confirm(String title,String text) async=>await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text(title),content:Text(text),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Continue'))]))??false;
  List<String> instruments(String text){
@@ -230,8 +232,10 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Future<void> showParts(Map<String,dynamic> s) async{
   if(!mounted)return;
   final items=songParts(s['id'] as String);
-  final choice=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,builder:(ctx)=>SafeArea(child:SizedBox(height:MediaQuery.of(ctx).size.height*0.65,child:ListView(children:[ListTile(title:Text(s['title'] as String),subtitle:const Text('Choose a PDF or manage a part')),for(final p in items)ListTile(title:Text(p['instrument'] as String),subtitle:Text(p['source_filename'] as String? ?? ''),onTap:()=>Navigator.pop(ctx,{'action':'view','part':p}),trailing:PopupMenuButton<String>(onSelected:(a)=>Navigator.pop(ctx,{'action':a,'part':p}),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit assignment')),PopupMenuItem(value:'remove',child:Text('Remove PDF'))])),ListTile(leading:const Icon(Icons.add),title:const Text('Add part'),onTap:()=>Navigator.pop(ctx,{'action':'add'}))]))));
-  if(choice==null)return;
+  ModalRoute<dynamic>? sheetRoute;
+  final choice=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,builder:(ctx){sheetRoute=ModalRoute.of(ctx);return SafeArea(child:SizedBox(height:MediaQuery.of(ctx).size.height*0.65,child:ListView(children:[ListTile(title:Text(s['title'] as String),subtitle:const Text('Choose a PDF or manage a part')),for(final p in items)ListTile(title:Text(p['instrument'] as String),subtitle:Text(p['source_filename'] as String? ?? ''),onTap:()=>Navigator.pop(ctx,{'action':'view','part':p}),trailing:PopupMenuButton<String>(onSelected:(a)=>Navigator.pop(ctx,{'action':a,'part':p}),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit assignment')),PopupMenuItem(value:'remove',child:Text('Remove PDF'))])),ListTile(leading:const Icon(Icons.add),title:const Text('Add part'),onTap:()=>Navigator.pop(ctx,{'action':'add'}))])));});
+  await sheetRoute?.completed;
+  if(choice==null||!mounted)return;
   final p=choice['part'] as Map<String,dynamic>?;
   switch(choice['action']){
    case 'view':await viewPart(p!);break;
