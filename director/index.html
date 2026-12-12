@@ -14,8 +14,8 @@
 <p id="livePreviewStatus" role="status"></p><a id="livePdfLink" target="_blank" rel="noopener" hidden style="color:#91b5ff">Open PDF in another tab</a>
 <iframe id="livePdf" title="Director PDF preview" style="width:100%;height:70vh;border:0;background:white" hidden></iframe></div></section><section id="librarySection" hidden><div class="lib-heading"><h2>Music library</h2><button id="libraryUpload">Import music</button></div>
 <p id="libraryCount"></p><label>Search songs <input id="librarySearch" type="search" placeholder="Title, category or instrument"></label><label>Category <select id="libraryCategory"><option value="">All categories</option></select></label>
-<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><h2>Player roster</h2><p>Add a musician or import a roster. Pending invitations expire after seven days and can be renewed. Send each player their private code; invitations with an email must be redeemed with that verified email.</p>
-<label>Name <input id="inviteName" maxlength="200" placeholder="Player name"></label><label>Email (optional) <input id="inviteEmail" type="email" maxlength="320"></label><label>Assigned parts (separate with semicolons) <input id="inviteInstrument" placeholder="Snare; Bass 3" maxlength="2000" list="instrumentChoices"></label><button id="makeInvite">Add player / generate invite</button>
+<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><h2>Player roster</h2><p>Add a musician or import a roster. Assign Trumpet, Alto Sax, Trombone or Percussion (or a specific chair in one of those sections) to grant access to the section's parts. Players choose their default part in Scotty. Other instrument labels retain exact matching. Pending invitations expire after seven days and can be renewed. Send each player their private code; invitations with an email must be redeemed with that verified email.</p>
+<label>Name <input id="inviteName" maxlength="200" placeholder="Player name"></label><label>Email (optional) <input id="inviteEmail" type="email" maxlength="320"></label><label>Assigned parts (separate with semicolons) <input id="inviteInstrument" placeholder="Trumpet 2; or Percussion" maxlength="2000" list="instrumentChoices"></label><button id="makeInvite">Add player / generate invite</button>
 <details><summary>Import CSV roster</summary><p>Required columns: name, email, instruments. Separate multiple instruments using semicolons inside the instruments column. Review the preview before creating invitations. Existing email addresses will be skipped.</p><button id="rosterTemplate">Download CSV template</button><label>CSV file <input id="rosterFile" type="file" accept=".csv,text/csv"></label><div id="rosterPreview"></div><button id="rosterImport">Create reviewed invitations</button></details>
 <p id="inviteStatus" role="status" aria-live="polite"></p><label>Find players <input id="playerSearch" type="search" placeholder="Name, email, instrument"></label><h3>Joined players</h3><div id="members"></div><h3>Pending invitations</h3><div id="invites"></div></section>
 <section id="uploadSection" hidden><h2>Upload music</h2><label>Attach to existing song <select id="singleSong"><option value="">New song / suggested title</option></select></label><label>Title <input id="title" maxlength="200" list="titleChoices"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100" list="instrumentChoices"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><div id="parts" hidden></div></section><section id="bulkSection" hidden><h2>Smart bulk import</h2><p>Select individual PDFs or a downloaded Google Drive folder. Scotty suggests titles, sections and instruments from filenames and folders. Review every assignment before publishing. Scores are director-only by default. Attach differently named files to the same song using the song selector. Review ambiguous labels and source bass numbers.</p>
@@ -64,7 +64,7 @@ function renderLiveSongs(){
     const info=document.createElement('p');info.textContent=g.category+' · '+g.parts.length+' part(s) · '+instruments;info.style.margin='5px 0';d.append(info);
     const related=[...groups.values()].filter(other=>other!==g&&other.category===g.category&&other.title.replace(/^\d+\.\s+/,'').trim().toLowerCase()===g.title.replace(/^\d+\.\s+/,'').trim().toLowerCase());
     if(related.length){const warning=document.createElement('p');warning.style.color='#f6c57b';warning.textContent='Possible split piece: '+related.map(x=>x.title).join(', ')+'. Live mode matches exact titles and categories; review before calling.';d.append(warning);}
-    const missing=[...new Set(liveMembers.flatMap(m=>(m.instruments||[m.instrument]).filter(i=>!g.parts.some(p=>p.instrument===i||p.instrument==='All'))))];
+    const missing=[...new Set(liveMembers.filter(m=>!g.parts.some(p=>canCover(m.instruments||[m.instrument],p.instrument))).map(m=>(m.instruments||[m.instrument]).join(' / ')))];
     if(missing.length){const warning=document.createElement('small');warning.style.color='#f6c57b';warning.textContent='Missing assigned parts: '+missing.join(', ');d.append(warning,document.createElement('br'));}
     const b=document.createElement('button');const current=liveState?.active&&samePiece(g,liveState);
     b.textContent=current?'Call again':'Call piece';b.style.width='100%';b.onclick=()=>run(async()=>{if(missing.length&&!confirm('Some assigned instruments have no part. Call anyway?'))return;await callLive(g);});d.append(b);
@@ -124,6 +124,7 @@ window.addEventListener('pagehide',()=>{if(previewUrl)URL.revokeObjectURL(previe
 async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();rosterPending=[];rosterMembers=[];renderRoster();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
 const pending=check(await db.from('invites').select('*').eq('ensemble_id',e).order('expires_at',{ascending:false}));
 const members=check(await db.from('memberships').select('*').eq('ensemble_id',e));
+const prefs=check(await db.from('player_preferences').select('user_id,default_part').eq('ensemble_id',e));for(const m of members)m.default_part=prefs.find(p=>p.user_id===m.user_id)?.default_part||null;
 rosterPending=pending;rosterMembers=members;renderRoster();
 const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));
 await loadLive(e,catalog,members);await refreshSongChoices(e);renderLibrary();
@@ -418,6 +419,18 @@ function addLibraryPart(song){
 
 
 let rosterPending=[],rosterMembers=[],rosterDraft=[],rosterDraftEnsemble='';
+// Mirrors the server's explicit section rules for director-facing descriptions.
+function partSection(i){
+ const x=i.trim().toLowerCase();
+ if(/^trumpet( \d+)?$/.test(x))return 'Trumpet';
+ if(/^alto sax(?:ophone)?( \d+)?$/.test(x))return 'Alto Sax';
+ if(/^(?:bass )?trombone( \d+)?$/.test(x))return 'Trombone';
+ if(/^(?:percussion|perc|aux perc(?:ussion)?|drum ?set|drum kit|snare(?: drum)?s?|tenors(?: [56] drums)?|tenor drums?|quads|quints|cymbals?|bass (?:drum )?\d+|bass drums?|timpani|mallets?|marimba|vibraphone|xylophone|glockenspiel|bells)( \d+)?$/.test(x))return 'Percussion';
+ return null;
+}
+function canCover(assigned,part){
+ return part==='All'||assigned.some(i=>i===part||(partSection(i)!==null&&partSection(i)===partSection(part)));
+}
 function splitParts(value){
  const parts=[...new Set(value.split(';').map(s=>s.trim()).filter(Boolean))];
  if(!parts.length||parts.length>20||parts.some(s=>s.length>100))throw Error('Enter 1–20 valid instrument labels separated by semicolons.');
@@ -433,6 +446,7 @@ function playerPanel(p,pending){
  const d=libEl('div','','lib-part');
  d.append(libEl('strong',p.display_name||p.email||'Unnamed player'));
  d.append(libEl('p',(p.email||'No email recorded')+' · '+(pending?(new Date(p.expires_at)<=new Date()?'Expired invitation':'Invited — not joined'):'Joined')));
+ const groups=[...new Set((p.instruments||[p.instrument]).map(partSection).filter(Boolean))];if(groups.length)d.append(libEl('small','Section access: '+groups.join(', ')));if(!pending&&p.default_part)d.append(libEl('p','Player default: '+p.default_part));
  const name=libInput(d,'Name',p.display_name||'',200);
  const instruments=libInput(d,'Assigned parts (semicolon-separated)',(p.instruments||[p.instrument]).join('; '),2000);
  let email=null;
