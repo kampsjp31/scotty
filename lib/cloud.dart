@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'live_performance.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -146,6 +147,8 @@ class _CloudScreenState extends State<CloudScreen> {
           Text(e['name'] as String,style:Theme.of(context).textTheme.titleLarge),
           for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))
             Text('Assigned instrument: '+(m['instrument'] as String)),
+          if(memberships.any((m)=>m['ensemble_id']==e['id']))
+            FilledButton.icon(onPressed:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String))),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
           if(!parts.any((p)=>p['ensemble_id']==e['id']))
             const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('No assigned music yet.')),
           for(final p in parts.where((p)=>p['ensemble_id']==e['id']))
