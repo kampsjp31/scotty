@@ -12,8 +12,8 @@
 <p class="muted">Android testing program · Invitation-only cloud pilot</p>
 <section><h2>Download Scotty for Android</h2>
 <p id="releaseStatus" role="status">Checking the available test build…</p>
-<a class="cta" id="download" hidden>Download APK</a>
-<p><a id="release" href="https://github.com/kampsjp31/scotty/releases">View published builds on GitHub</a> <span id="checksumArea" hidden> · <a id="checksum">SHA-256 checksum</a></span></p>
+<a class="cta" id="download" hidden>Download Scotty for Android</a>
+<p id="downloadHint" class="muted">No GitHub login or ZIP file needed. Open the APK from your Downloads after it finishes.</p><p id="checksumArea" hidden><small><a id="checksum">Optional: verify download checksum</a></small></p>
 <p class="warning">This is an experimental, debug-signed Android build, not a Google Play release. Only install it if you have agreed to test Scotty. Do not disable Google Play Protect or bypass security restrictions. iPhone and iPad are not supported yet.</p>
 </section>
 <section><h2>1. Install the app</h2><ol>
@@ -46,14 +46,13 @@
    if(!response.ok)throw Error('Release lookup unavailable');
    const releases=await response.json();
    const build=releases.filter(r=>!r.draft&&r.tag_name.startsWith('android-beta-')&&r.assets.some(a=>a.name==='scotty.apk'&&a.state==='uploaded')).sort((a,b)=>Number(b.tag_name.split('-')[2])-Number(a.tag_name.split('-')[2])||Number(b.tag_name.split('-')[3])-Number(a.tag_name.split('-')[3]))[0];
-   if(!build){status.textContent='The first public test APK has not been published yet. Check the GitHub release list.';return;}
+   if(!build){status.textContent='The test APK is not published yet. Refresh this page to check availability.';return;}
    const asset=build.assets.find(a=>a.name==='scotty.apk');
    const dl=document.getElementById('download');
    dl.href=asset.browser_download_url;dl.hidden=false;
    status.textContent=build.name+' · '+Math.round(asset.size/1000000)+' MB · Published '+new Date(build.published_at).toLocaleDateString();
-   document.getElementById('release').href=build.html_url;
    const checksum=build.assets.find(a=>a.name==='scotty.apk.sha256');
    if(checksum){document.getElementById('checksum').href=checksum.browser_download_url;document.getElementById('checksumArea').hidden=false;}
- }catch(e){status.textContent='Could not check for a test APK. Use the GitHub release list below to find the newest Android beta.';}
+ }catch(e){status.textContent='Could not check for the newest test APK. Refresh this page, or use the verified 0.3 download if available.';const dl=document.getElementById('download');dl.href='https://github.com/kampsjp31/scotty/releases/download/android-beta-0-1/scotty.apk';dl.textContent='Download Scotty 0.3 APK';dl.hidden=false;}
 })();
 </script></body></html>
