@@ -19,7 +19,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   StreamSubscription<AuthState>? authSubscription;
   bool checking=false, checkAgain=false, foreground=true, online=false;
   int generation=0;
-  String? commandId, title, partLabel, currentPartId, preferredInstrument, assignmentKey;
+  String? commandId, title, partLabel, currentPartId, defaultInstrument, assignmentKey, overrideInstrument, overrideCommand;
   List<Map<String,dynamic>> availableParts=[];
   String message='Connecting to director…';
   Uint8List? pdf;
@@ -52,7 +52,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   void reset(String text){
     generation++;
     cache.clear();cacheBytes=0;
-    if(mounted)setState((){pdf=null;title=null;partLabel=null;currentPartId=null;commandId=null;assignmentKey=null;availableParts=[];message=text;online=false;});
+    if(mounted)setState((){pdf=null;title=null;partLabel=null;currentPartId=null;commandId=null;assignmentKey=null;defaultInstrument=null;overrideInstrument=null;overrideCommand=null;availableParts=[];message=text;online=false;});
   }
   @override
   void dispose(){
@@ -71,7 +71,10 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(!allowed)return;
       if(membership==null){reset('You no longer have access to this ensemble.');return;}
       final instruments=List<String>.from(membership['instruments'] as List);
-      final key=instruments.join('\u001f');
+      final preference=await db.from('player_preferences').select('default_part').eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle();
+      if(!allowed)return;
+      defaultInstrument=preference?['default_part'] as String? ?? instruments.first;
+      final key=[...instruments,defaultInstrument!].join('\u001f');
       final changed=assignmentKey!=key;
       if(changed){assignmentKey=key;cache.clear();cacheBytes=0;}
       final state=await db.from('performance_state').select('active,title,category,command_id,song_id')
@@ -88,6 +91,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       }
       final id=state['command_id'] as String;
       if(id==commandId&&!changed)return;
+      if(overrideCommand!=id||changed){overrideInstrument=null;overrideCommand=null;}
       final token=++generation;
       final selected=state['title'] as String;
       final songId=state['song_id'] as String?;
@@ -106,14 +110,17 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       final rows=await db.from('parts').select('id,title,instrument,object_path')
         .eq('ensemble_id',widget.ensembleId).eq('song_id',songId).order('id');
       if(!allowed || token!=generation)return;
-      final exact=[for(final i in instruments) ...rows.where((p)=>p['instrument']==i && i!='All')];
+      // The server enforces section access; do not restrict the authorized rows to the director's exact chair assignments.
+      final exact=[...rows.where((p)=>p['instrument']!='All'&&p['instrument']!='Score')];
+      exact.sort((a,b){final ai=instruments.indexOf(a['instrument'] as String),bi=instruments.indexOf(b['instrument'] as String);if(ai>=0||bi>=0){if(ai<0)return 1;if(bi<0)return -1;return ai.compareTo(bi);}return (a['instrument'] as String).compareTo(b['instrument'] as String);});
       final shared=rows.where((p)=>p['instrument']=='All').toList();
-      final options=exact.isNotEmpty?exact:shared;
+      final options=[...exact,...shared];
       if(options.isEmpty){setState(()=>message='No matching part for ${instruments.join(', ')}.');return;}
       final labels=options.map((p)=>p['instrument']).toSet();
       if(labels.length!=options.length){setState(()=>message='Duplicate matching parts. Ask your director to review the assignments.');return;}
       setState(()=>availableParts=List<Map<String,dynamic>>.from(options));
-      final part=options.firstWhere((p)=>p['instrument']==preferredInstrument,orElse:()=>options.first);
+      final preferred=overrideCommand==commandId?overrideInstrument:defaultInstrument;
+      final part=options.firstWhere((p)=>p['instrument']==preferred,orElse:()=>options.first);
       await displayPart(token,part);
     }catch(_){if(allowed && token==generation)setState(()=>message='Could not find your part. Tap Retry.');}
   }
@@ -136,9 +143,9 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   void choosePart(String? id){
     if(id==null||!allowed)return;
     final part=availableParts.firstWhere((p)=>p['id']==id);
-    preferredInstrument=part['instrument'] as String;
+    overrideInstrument=part['instrument'] as String;overrideCommand=commandId;
     final token=++generation;
-    setState((){pdf=null;currentPartId=id;partLabel=preferredInstrument;message='Loading your part…';});
+    setState((){pdf=null;currentPartId=id;partLabel=overrideInstrument;message='Loading your part…';});
     unawaited(displayPart(token,part));
   }
   void retry(){if(!allowed)return;generation++;setState((){commandId=null;message='Connecting to director…';});unawaited(sync());}
@@ -153,7 +160,8 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
         const SizedBox(width:8),
         Expanded(child:Text(online?'Following director'+(partLabel==null?'':' · '+partLabel!):'Connection interrupted · music may be out of date',style:Theme.of(context).textTheme.bodySmall)),
       ])),
-      if(availableParts.length>1) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DropdownButton<String>(isExpanded:true,value:availableParts.any((p)=>p['id']==currentPartId)?currentPartId:null,hint:const Text('Choose assigned part'),items:availableParts.map((p)=>DropdownMenuItem<String>(value:p['id'] as String,child:Text(p['instrument'] as String))).toList(),onChanged:choosePart)),
+      if(defaultInstrument!=null) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Align(alignment:Alignment.centerLeft,child:Text('Default: $defaultInstrument'+(partLabel!=null&&partLabel!=defaultInstrument?' · Temporary / alternate part':''),style:Theme.of(context).textTheme.bodySmall))),
+      if(availableParts.length>1) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DropdownButton<String>(isExpanded:true,value:availableParts.any((p)=>p['id']==currentPartId)?currentPartId:null,hint:const Text('Switch part for this song'),items:availableParts.map((p)=>DropdownMenuItem<String>(value:p['id'] as String,child:Text((p['instrument'] as String)+(p['instrument']==defaultInstrument?' (default)':'')))).toList(),onChanged:choosePart)),
       Expanded(child:pdf==null?Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
         const Icon(Icons.music_note,size:48),
         const SizedBox(height:16),
