@@ -20,7 +20,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Map<String,dynamic>? performance;
  String? ensemble;
  String message='',query='';
- bool busy=false,approved=false;
+ bool busy=false,approved=false,accountDirector=false,administrator=false;
+ bool get canCall=>ensembles.any((e)=>e['id']==ensemble&&e['manage_role']=='director');
  int tab=0;
  @override void initState(){
   super.initState();
@@ -41,13 +42,15 @@ class _DirectorScreenState extends State<DirectorScreen>{
   if(uid==null){status('Sign in from Ensembles first.');return;}
   final role=await db.from('director_roles').select('role').eq('user_id',uid).maybeSingle();
   if(!mounted||db.auth.currentUser?.id!=uid)return;
-  setState(()=>approved=role!=null);
-  if(role==null){status('Director access requires administrator approval.');return;}
   final available=await db.from('ensembles').select('id,name,owner_id').order('name');
-  final co=await db.from('memberships').select('ensemble_id').eq('user_id',uid).eq('member_type','director');
-  final rows=available.where((e)=>e['owner_id']==uid||co.any((m)=>m['ensemble_id']==e['id'])).toList();
+  final co=await db.from('memberships').select('ensemble_id,member_type').eq('user_id',uid);
+  final rows=<Map<String,dynamic>>[];
+  for(final e in available){final type=co.where((m)=>m['ensemble_id']==e['id']).firstOrNull?['member_type'];if(role!=null&&(e['owner_id']==uid||type=='director'))rows.add({...e,'manage_role':'director'});else if(type=='staff')rows.add({...e,'manage_role':'staff'});}
   if(!mounted||db.auth.currentUser?.id!=uid)return;
-  setState((){ensembles=List<Map<String,dynamic>>.from(rows);if(!ensembles.any((e)=>e['id']==ensemble))ensemble=ensembles.isEmpty?null:ensembles.first['id'] as String;});
+  setState((){accountDirector=role!=null;administrator=role?['role']=='administrator';approved=role!=null||rows.isNotEmpty;});
+  if(!approved){status('Director or staff authorization required.');return;}
+  if(!mounted||db.auth.currentUser?.id!=uid)return;
+  setState((){ensembles=List<Map<String,dynamic>>.from(rows);if(!ensembles.any((e)=>e['id']==ensemble))ensemble=ensembles.isEmpty?null:ensembles.first['id'] as String;if(!canCall&&tab==0)tab=1;});
   await detail();
  }
  Future<void> detail() async{
@@ -78,13 +81,19 @@ class _DirectorScreenState extends State<DirectorScreen>{
   if(p.isEmpty||p.length>20||p.any((s)=>s.length>100))throw StateError('Enter 1–20 instrument labels separated by semicolons.');
   return p;
  }
+ Future<void> approveDirector(bool approve) async{
+  if(!administrator)return;
+  final f=await fields(approve?'Approve director':'Revoke director',['Verified account email'],[''],limits:[320]);if(f==null||f.first.isEmpty)return;
+  if(!await confirm('Confirm director access',f.first))return;
+  final result=await db.rpc('set_scotty_director',params:{'p_email':f.first,'p_approve':approve});status(result.toString());
+ }
  Future<void> create() async{
   final f=await fields('Create ensemble',['Ensemble name'],[''],limits:[120]);if(f==null||f.first.isEmpty)return;
   final e=await db.from('ensembles').insert({'name':f.first}).select('id').single();ensemble=e['id'] as String;await load();
  }
  Future<void> activeGuard(String id) async{
-  final p=await db.from('performance_state').select('active,song_id').eq('ensemble_id',selected).maybeSingle();
-  if(p?['active']==true&&p?['song_id']==id)throw StateError('Call another song or end the performance before editing this song.');
+  final p=await db.from('performance_state').select('active,song_id,next_song_id').eq('ensemble_id',selected).maybeSingle();
+  if(p?['active']==true&&(p?['song_id']==id||p?['next_song_id']==id))throw StateError('Call another song or end the performance before editing this song.');
  }
  List<Map<String,dynamic>> songParts(String id)=>parts.where((p)=>p['song_id']==id).toList()..sort((a,b)=>(a['instrument'] as String).compareTo(b['instrument'] as String));
  Future<void> viewPart(Map<String,dynamic> p) async{
@@ -93,6 +102,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.data(bytes,sourceName:p['id'] as String,params:musicViewerParams))));
  }
  Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false,String? name}) async{
+  if(!canCall)throw StateError('Only directors can call songs.');
   await db.from('performance_state').upsert({'ensemble_id':selected,'active':active,'song_id':song?['id'],'title':song?['title'],'category':song?['category'],'next_song_id':null,'performance_name':name??performance?['performance_name']??'Performance'},onConflict:'ensemble_id');
   await detail();status(song==null?(active?'Waiting for a piece':'Performance ended'):'Called ${song['title']}');
   if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
@@ -122,6 +132,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   await call(null,name:f[0]);
  }
  Future<void> queueSong(Map<String,dynamic>? song) async{
+  if(!canCall)throw StateError('Only directors can queue songs.');
   if(performance?['active']!=true)throw StateError('Start a named performance first.');
   await db.from('performance_state').update({'next_song_id':song?['id']}).eq('ensemble_id',selected).select('ensemble_id').single();
   await detail();
@@ -193,6 +204,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:Text((p['display_name']??'Member') as String),content:Text("Email: ${p['email']??'—'}\nMember type: ${p['member_type']}\nAssignments: ${(p['instruments'] as List).join(', ')}\nDefault: ${p['default_part']??'—'}\nDownloaded: ${readyPack(p)?'Reported ready':'Not reported'}\nFollowing online: ${followingNow(p)?'Recently active':'Not reported'}"),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
  }
  Future<void> changeMemberType(Map<String,dynamic> p,bool pending) async{
+  if(!canCall)throw StateError('Only directors can change member types.');
   final type=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Member type'),children:[for(final t in ['director','staff','section leader','member'])SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,t),child:Text(t))]));
   if(type==null)return;
   await db.from(pending?'invites':'memberships').update({'member_type':type}).eq('ensemble_id',selected).eq(pending?'code':'user_id',p[pending?'code':'user_id']).select(pending?'code':'user_id').single();
@@ -228,10 +240,11 @@ class _DirectorScreenState extends State<DirectorScreen>{
    const Text('Online director tools · Changes sync with the director website.'),
    if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
    if(db.auth.currentUser!=null&&approved)...[
-    DropdownButton<String>(isExpanded:true,value:ensemble,items:ensembles.map((e)=>DropdownMenuItem(value:e['id'] as String,child:Text(e['name'] as String))).toList(),hint:const Text('Choose ensemble'),onChanged:busy?null:(v){setState(()=>ensemble=v);unawaited(run(detail));}),
-    OutlinedButton(onPressed:busy?null:()=>run(create),child:const Text('Create ensemble')),
+    DropdownButton<String>(isExpanded:true,value:ensemble,items:ensembles.map((e)=>DropdownMenuItem(value:e['id'] as String,child:Text(e['name'] as String))).toList(),hint:const Text('Choose ensemble'),onChanged:busy?null:(v){setState((){ensemble=v;if(!canCall&&tab==0)tab=1;});unawaited(run(detail));}),
+    if(accountDirector)OutlinedButton(onPressed:busy?null:()=>run(create),child:const Text('Create ensemble')),
+    if(administrator)ExpansionTile(title:const Text('Director approvals'),children:[OutlinedButton(onPressed:busy?null:()=>run(()=>approveDirector(true)),child:const Text('Approve director')),OutlinedButton(onPressed:busy?null:()=>run(()=>approveDirector(false)),child:const Text('Revoke director'))]),
     if(ensemble!=null)...[
-     SegmentedButton<int>(segments:const [ButtonSegment(value:0,label:Text('Live'),icon:Icon(Icons.sensors)),ButtonSegment(value:1,label:Text('Library'),icon:Icon(Icons.library_music)),ButtonSegment(value:2,label:Text('Players'),icon:Icon(Icons.groups))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
+     SegmentedButton<int>(segments:[if(canCall)const ButtonSegment(value:0,label:Text('Live'),icon:Icon(Icons.sensors)),const ButtonSegment(value:1,label:Text('Library'),icon:Icon(Icons.library_music)),const ButtonSegment(value:2,label:Text('Players'),icon:Icon(Icons.groups))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
      if(tab==0)...[
       Text(performance?['active']==true?'${performance?['performance_name']} · Now playing: ${performance?['title']??'waiting for a piece'}':'Performance stopped'),
       Text('Up next: ${performance?['next_title']??'—'}'),
@@ -248,12 +261,12 @@ class _DirectorScreenState extends State<DirectorScreen>{
      if(tab==2)...[
       FilledButton.icon(onPressed:busy?null:()=>run(()=>editPlayer(null)),icon:const Icon(Icons.person_add),label:const Text('Invite player')),
       const Text('Joined players'),
-      for(final p in members)ListTile(title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')} · ${readyPack(p)?'Downloaded':'Not reported'}'),trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)=>run(()=>v=='type'?changeMemberType(p,false):v=='remove'?removePlayer(p,false):v=='info'?memberDetails(p):editPlayer(p,pending:false)),itemBuilder:(_)=>const [PopupMenuItem(value:'info',child:Text('View details')),PopupMenuItem(value:'details',child:Text('Edit assignments')),PopupMenuItem(value:'type',child:Text('Change member type')),PopupMenuItem(value:'remove',child:Text('Remove member'))])),
+      for(final p in members)ListTile(title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')} · ${readyPack(p)?'Downloaded':'Not reported'}'),trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)=>run(()=>v=='type'?changeMemberType(p,false):v=='remove'?removePlayer(p,false):v=='info'?memberDetails(p):editPlayer(p,pending:false)),itemBuilder:(_)=>[const PopupMenuItem(value:'info',child:Text('View details')),if(canCall||!['director','staff'].contains(p['member_type']))... [const PopupMenuItem(value:'details',child:Text('Edit assignments')),if(canCall)const PopupMenuItem(value:'type',child:Text('Change member type')),const PopupMenuItem(value:'remove',child:Text('Remove member'))]])),
       const Text('Pending invitations'),
-      for(final p in invites)Card(child:Column(children:[ListTile(title:Text((p['display_name']??p['email']??'Pending player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')}'),onTap:busy?null:()=>run(()=>editPlayer(p)),trailing:IconButton(onPressed:busy?null:()=>run(()=>changeMemberType(p,true)),icon:const Icon(Icons.more_vert))),Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>Clipboard.setData(ClipboardData(text:'Join Scotty: https://beamschoice.com/scotty/download/ — code: ${p['code']}')),child:const Text('Copy invitation')),TextButton(onPressed:busy?null:()=>run(()async{await db.from('invites').update({'expires_at':DateTime.now().toUtc().add(const Duration(days:6,hours:23)).toIso8601String()}).eq('ensemble_id',selected).eq('code',p['code']);await detail();}),child:const Text('Renew')),TextButton(onPressed:busy?null:()=>run(()=>removePlayer(p,true)),child:const Text('Revoke'))])])),
+      for(final p in invites)Card(child:Column(children:[ListTile(title:Text((p['display_name']??p['email']??'Pending player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')}'),onTap:busy?null:()=>run(()=>editPlayer(p)),trailing:canCall?IconButton(onPressed:busy?null:()=>run(()=>changeMemberType(p,true)),icon:const Icon(Icons.more_vert)):null),Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>Clipboard.setData(ClipboardData(text:'Join Scotty: https://beamschoice.com/scotty/download/ — code: ${p['code']}')),child:const Text('Copy invitation')),TextButton(onPressed:busy?null:()=>run(()async{await db.from('invites').update({'expires_at':DateTime.now().toUtc().add(const Duration(days:6,hours:23)).toIso8601String()}).eq('ensemble_id',selected).eq('code',p['code']);await detail();}),child:const Text('Renew')),TextButton(onPressed:busy?null:()=>run(()=>removePlayer(p,true)),child:const Text('Revoke'))])])),
      ],
      const Divider(),
-     OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,selected,status)),icon:const Icon(Icons.download),label:const Text('Prepare offline director music')),
+     if(canCall)OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,selected,status)),icon:const Icon(Icons.download),label:const Text('Prepare offline director music')),
     ],
     OutlinedButton(onPressed:busy?null:()=>run(openWebsite),child:const Text('Full dashboard · CSV and smart bulk import')),
    ],
