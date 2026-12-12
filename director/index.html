@@ -56,6 +56,8 @@ function renderLiveSongs(){
     const title=document.createElement('strong');title.textContent=g.title;d.append(title);
     const instruments=[...new Set(g.parts.map(p=>p.instrument))].join(', ');
     const info=document.createElement('p');info.textContent=g.category+' · '+g.parts.length+' part(s) · '+instruments;info.style.margin='5px 0';d.append(info);
+    const related=[...groups.values()].filter(other=>other!==g&&other.category===g.category&&other.title.replace(/^\d+\.\s+/,'').trim().toLowerCase()===g.title.replace(/^\d+\.\s+/,'').trim().toLowerCase());
+    if(related.length){const warning=document.createElement('p');warning.style.color='#f6c57b';warning.textContent='Possible split piece: '+related.map(x=>x.title).join(', ')+'. Live mode matches exact titles and categories; review before calling.';d.append(warning);}
     const missing=[...new Set(liveMembers.filter(m=>!g.parts.some(p=>p.instrument===m.instrument||p.instrument==='All')).map(m=>m.instrument))];
     if(missing.length){const warning=document.createElement('small');warning.style.color='#f6c57b';warning.textContent='Missing assigned parts: '+missing.join(', ');d.append(warning,document.createElement('br'));}
     const b=document.createElement('button');const current=liveState?.active&&samePiece(g,liveState);
@@ -163,6 +165,16 @@ bind('upload',async()=>{const e=selected(),f=$('pdf').files[0];if(!f||!f.name.to
 let queue=[];
 const tidy=s=>s.replace(/_/g,' ').replace(/\s+/g,' ').trim();
 const titleCase=s=>s===s.toUpperCase()||s===s.toLowerCase()?s.replace(/\b\w/g,c=>c.toUpperCase()):s;
+
+// Remove catalog prefixes such as "61. " from suggested titles only.
+// Preserve actual catalog titles when a single existing title matches.
+const catalogTitle=s=>tidy(s).replace(/^\d+\.\s+/,'').trim();
+function suggestSongTitle(raw,category){
+  const clean=catalogTitle(raw);
+  const matches=[...new Set(liveCatalog.filter(p=>p.category===category&&catalogTitle(p.title).toLowerCase()===clean.toLowerCase()).map(p=>p.title))];
+  return matches.length===1?matches[0]:clean;
+}
+
 function infer(file){
   const path=(file.webkitRelativePath||file.name).split('/');
   const stem=tidy(file.name.replace(/\.pdf$/i,'').replace(/\.mus$/i,''));
@@ -174,7 +186,8 @@ function infer(file){
   const numbered=stem.match(/^(.+?)\s*-\s*\d+\s+(Alto Sax(?:ophone)?(?:\s+\d+)?|Bari(?:tone)? Sax(?:ophone)?|Tenor Sax(?:ophone)?|Trumpet(?:\s+\d+)?|Mellophone(?:\s+\d+)?|Trombone(?:\s+\d+)?|Baritone|Euphonium|Tuba|Electric Bass|Drumset|Aux Perc(?:ussion)?|Clarinet(?:\s+\d+)?|Flute(?:\s+\d+)?|Piccolo)$/i);
   if(numbered){
     const inst=numbered[2].replace(/\bSaxophone\b/i,'Sax').replace(/\bBaritone Sax\b/i,'Bari Sax').replace(/\bAux Percussion\b/i,'Aux Perc').replace(/\b\w/g,c=>c.toUpperCase());
-    return {file,title:tidy(numbered[1]),instrument:inst,category:val('bulkDefault')||'Repertoire',note:'Detected numbered band part; review assignment.',include:false,status:''};
+    const category=val('bulkDefault')||'Repertoire';
+    return {file,title:suggestSongTitle(numbered[1],category),instrument:inst,category,note:'Detected numbered band part; review assignment.',include:false,status:''};
   }
   let instrument='', note='';
   if(/\b(?:score|all[\s-]+sections|director[s]?)\b/i.test(stem)){note='Score / all sections: choose All only if appropriate.';}
@@ -189,6 +202,7 @@ function infer(file){
   if(packet&&/UIC[_ ]Drumline/i.test(file.name))title='Complete Drumline Packet';
   title=titleCase(title||stem);
   const category=packet?'Music Packets':/First[_ ]Principles|warm.?ups|flam[_ ]placements/i.test(source)?'Warm-ups':/fight[_ ]song|pep[_ ]band/i.test(source)?'Pep Band':/Dream.?Team.?Funk|The[_ ]Hitcher|Grand[_ ]Train/i.test(source)?'Long Form':/Pep[_ ]Seven|Flim[_ ]Flam|\bWham\b/i.test(source)?'Short Form':val('bulkDefault')||'Repertoire';
+  title=suggestSongTitle(title,category);
   return {file,title,instrument,category,note,include:false,status:''};
 }
 function renderQueue(){
