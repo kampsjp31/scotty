@@ -60,6 +60,9 @@ class _DirectorScreenState extends State<DirectorScreen>{
    p.addAll(List<Map<String,dynamic>>.from(page));if(page.length<200)break;
   }
   final m=await db.from('memberships').select('user_id,display_name,email,instruments,member_type').eq('ensemble_id',e);
+  final ready=await db.from('player_readiness').select('*').eq('ensemble_id',e);
+  final prefs=await db.from('player_preferences').select('user_id,default_part').eq('ensemble_id',e);
+  for(final p in m){p['readiness']=ready.where((r)=>r['user_id']==p['user_id']).firstOrNull;p['default_part']=prefs.where((r)=>r['user_id']==p['user_id']).firstOrNull?['default_part'];}
   final i=await db.from('invites').select('code,display_name,email,instruments,expires_at,member_type').eq('ensemble_id',e);
   final state=await db.from('performance_state').select('active,song_id,title,category,performance_name,next_song_id,next_title').eq('ensemble_id',e).maybeSingle();
   if(!mounted||ensemble!=e||db.auth.currentUser?.id!=uid)return;
@@ -93,6 +96,25 @@ class _DirectorScreenState extends State<DirectorScreen>{
   await db.from('performance_state').upsert({'ensemble_id':selected,'active':active,'song_id':song?['id'],'title':song?['title'],'category':song?['category'],'next_song_id':null,'performance_name':name??performance?['performance_name']??'Performance'},onConflict:'ensemble_id');
   await detail();status(song==null?(active?'Waiting for a piece':'Performance ended'):'Called ${song['title']}');
   if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
+ }
+ bool readyPack(Map<String,dynamic> p){
+  final r=p['readiness'];if(r is! Map)return false;
+  return (r['downloaded_count'] as num? ?? 0)>0&&(DateTime.tryParse(r['expires_at'] as String? ?? '')?.isAfter(DateTime.now())??false);
+ }
+ bool followingNow(Map<String,dynamic> p){
+  final r=p['readiness'];if(r is! Map||r['following']!=true)return false;
+  final seen=DateTime.tryParse(r['last_seen'] as String? ?? '');
+  return seen!=null&&DateTime.now().difference(seen).inSeconds<40;
+ }
+ Future<void> hybridPerformance() async{
+  final uid=db.auth.currentUser?.id;
+  if(uid==null)return;
+  final packs=await readOfflinePacks(signedInUser:uid);
+  if(!mounted||db.auth.currentUser?.id!=uid)return;
+  final pack=packs.where((p)=>p.ensembleId==selected&&p.director).firstOrNull;
+  if(pack==null)throw StateError('Prepare offline director music first, then launch hybrid performance.');
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineLive(pack:pack)));
+  if(mounted)await detail();
  }
  Future<void> startNamed() async{
   final f=await fields('Name performance',['Performance name'],[performance?['performance_name'] as String? ?? ''],limits:[120]);
@@ -167,6 +189,9 @@ class _DirectorScreenState extends State<DirectorScreen>{
   else{await db.from('memberships').update(values).eq('ensemble_id',selected).eq('user_id',p['user_id']).select('user_id').single();}
   await detail();
  }
+ Future<void> memberDetails(Map<String,dynamic> p) async{
+  await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:Text((p['display_name']??'Member') as String),content:Text("Email: ${p['email']??'—'}\nMember type: ${p['member_type']}\nAssignments: ${(p['instruments'] as List).join(', ')}\nDefault: ${p['default_part']??'—'}\nDownloaded: ${readyPack(p)?'Reported ready':'Not reported'}\nFollowing online: ${followingNow(p)?'Recently active':'Not reported'}"),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+ }
  Future<void> changeMemberType(Map<String,dynamic> p,bool pending) async{
   final type=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Member type'),children:[for(final t in ['director','staff','section leader','member'])SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,t),child:Text(t))]));
   if(type==null)return;
@@ -210,6 +235,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
      if(tab==0)...[
       Text(performance?['active']==true?'${performance?['performance_name']} · Now playing: ${performance?['title']??'waiting for a piece'}':'Performance stopped'),
       Text('Up next: ${performance?['next_title']??'—'}'),
+      Text('${members.where(readyPack).length}/${members.length} report downloaded music · ${members.where(followingNow).length} following online recently'),
+      FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:const Icon(Icons.bluetooth),label:const Text('Open hybrid performance / Bluetooth relay')),
       Wrap(spacing:8,children:[FilledButton(onPressed:busy?null:()=>run(startNamed),child:const Text('Start named performance')),OutlinedButton(onPressed:busy?null:()=>run(()=>call(null,active:false)),child:const Text('End'))]),
       Wrap(spacing:8,children:[FilledButton.icon(onPressed:busy||performance?['next_song_id']==null?null:()=>run(launchNext),icon:const Icon(Icons.play_arrow),label:const Text('Launch next tune')),OutlinedButton(onPressed:busy||performance?['song_id']==null?null:()=>run(currentScore),child:const Text('Current score')),TextButton(onPressed:busy||performance?['next_song_id']==null?null:()=>run(()=>queueSong(null)),child:const Text('Clear queue'))]),
      ],
@@ -221,7 +248,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
      if(tab==2)...[
       FilledButton.icon(onPressed:busy?null:()=>run(()=>editPlayer(null)),icon:const Icon(Icons.person_add),label:const Text('Invite player')),
       const Text('Joined players'),
-      for(final p in members)ListTile(title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')}'),trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)=>run(()=>v=='type'?changeMemberType(p,false):v=='remove'?removePlayer(p,false):editPlayer(p,pending:false)),itemBuilder:(_)=>const [PopupMenuItem(value:'details',child:Text('View / edit details')),PopupMenuItem(value:'type',child:Text('Change member type')),PopupMenuItem(value:'remove',child:Text('Remove member'))])),
+      for(final p in members)ListTile(title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')} · ${readyPack(p)?'Downloaded':'Not reported'}'),trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)=>run(()=>v=='type'?changeMemberType(p,false):v=='remove'?removePlayer(p,false):v=='info'?memberDetails(p):editPlayer(p,pending:false)),itemBuilder:(_)=>const [PopupMenuItem(value:'info',child:Text('View details')),PopupMenuItem(value:'details',child:Text('Edit assignments')),PopupMenuItem(value:'type',child:Text('Change member type')),PopupMenuItem(value:'remove',child:Text('Remove member'))])),
       const Text('Pending invitations'),
       for(final p in invites)Card(child:Column(children:[ListTile(title:Text((p['display_name']??p['email']??'Pending player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')}'),onTap:busy?null:()=>run(()=>editPlayer(p)),trailing:IconButton(onPressed:busy?null:()=>run(()=>changeMemberType(p,true)),icon:const Icon(Icons.more_vert))),Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>Clipboard.setData(ClipboardData(text:'Join Scotty: https://beamschoice.com/scotty/download/ — code: ${p['code']}')),child:const Text('Copy invitation')),TextButton(onPressed:busy?null:()=>run(()async{await db.from('invites').update({'expires_at':DateTime.now().toUtc().add(const Duration(days:6,hours:23)).toIso8601String()}).eq('ensemble_id',selected).eq('code',p['code']);await detail();}),child:const Text('Renew')),TextButton(onPressed:busy?null:()=>run(()=>removePlayer(p,true)),child:const Text('Revoke'))])])),
      ],
