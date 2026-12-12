@@ -1,3 +1,4 @@
+import 'performance_display.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -227,7 +228,7 @@ class _OfflineMusic extends StatelessWidget{
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(children:[
   for(final p in pack.parts)ListTile(title:Text(p['title'] as String),subtitle:Text(p['instrument'] as String),onTap:(){
    if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
-   Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.file(pack.file(p['id'] as String).path))));
+   Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.file(pack.file(p['id'] as String).path,params:musicViewerParams))));
   }),
  ]));
 }
@@ -281,7 +282,7 @@ class _OfflineLiveState extends State<_OfflineLive>{
  @override void dispose(){timer?.cancel();if(host!=null)unawaited(host!.close());code.dispose();search.dispose();super.dispose();}
  @override Widget build(BuildContext context){
   final selected=pack.valid?options.where((p)=>p['id']==part).firstOrNull:null;
-  return Scaffold(appBar:AppBar(title:Text(selected?['title'] as String? ?? pack.name)),body:Column(children:[
+  return PerformanceAwake(child:Scaffold(appBar:AppBar(title:Text(selected?['title'] as String? ?? pack.name)),body:Column(children:[
    Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     Text(message),
     if(pack.director)...[
@@ -298,7 +299,7 @@ class _OfflineLiveState extends State<_OfflineLive>{
     ],
     if(options.length>1)DropdownButton<String>(isExpanded:true,value:part,items:options.map((p)=>DropdownMenuItem(value:p['id'] as String,child:Text(p['instrument'] as String))).toList(),onChanged:(v)=>setState(()=>part=v)),
    ])),
-   Expanded(child:selected==null?const Center(child:Text('Waiting for a piece.')):PdfViewer.file(pack.file(selected['id'] as String).path,key:ValueKey('$command-$part'))),
-  ]));
+   Expanded(child:selected==null?const Center(child:Text('Waiting for a piece.')):PdfViewer.file(pack.file(selected['id'] as String).path,key:ValueKey('$command-$part'),params:musicViewerParams)),
+  ])));
  }
 }
