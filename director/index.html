@@ -14,7 +14,10 @@
 <p id="livePreviewStatus" role="status"></p><a id="livePdfLink" target="_blank" rel="noopener" hidden style="color:#91b5ff">Open PDF in another tab</a>
 <iframe id="livePdf" title="Director PDF preview" style="width:100%;height:70vh;border:0;background:white" hidden></iframe></div></section><section id="librarySection" hidden><div class="lib-heading"><h2>Music library</h2><button id="libraryUpload">Import music</button></div>
 <p id="libraryCount"></p><label>Search songs <input id="librarySearch" type="search" placeholder="Title, category or instrument"></label><label>Category <select id="libraryCategory"><option value="">All categories</option></select></label>
-<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><h2>Invite a player</h2><p>Create a single-use invitation code for one player (expires in seven days). This does not send an email. Copy the code and send it to the player. They must open Scotty on Android, sign in with their own test account, then paste the code under Ensembles → Join ensemble. The director account cannot redeem its own ensemble invitations. Match the instrument name to the uploaded parts.</p><input id="inviteInstrument" placeholder="e.g. Bass 3" maxlength="100"> <button id="makeInvite">Generate invite</button><p id="inviteStatus" role="status" aria-live="polite"></p><div id="invites"></div><h3>Members</h3><div id="members"></div></section>
+<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><h2>Player roster</h2><p>Add a musician or import a roster. Pending invitations expire after seven days and can be renewed. Send each player their private code; invitations with an email must be redeemed with that verified email.</p>
+<label>Name <input id="inviteName" maxlength="200" placeholder="Player name"></label><label>Email (optional) <input id="inviteEmail" type="email" maxlength="320"></label><label>Assigned parts (separate with semicolons) <input id="inviteInstrument" placeholder="Snare; Bass 3" maxlength="2000" list="instrumentChoices"></label><button id="makeInvite">Add player / generate invite</button>
+<details><summary>Import CSV roster</summary><p>Required columns: name, email, instruments. Separate multiple instruments using semicolons inside the instruments column. Review the preview before creating invitations. Existing email addresses will be skipped.</p><button id="rosterTemplate">Download CSV template</button><label>CSV file <input id="rosterFile" type="file" accept=".csv,text/csv"></label><div id="rosterPreview"></div><button id="rosterImport">Create reviewed invitations</button></details>
+<p id="inviteStatus" role="status" aria-live="polite"></p><label>Find players <input id="playerSearch" type="search" placeholder="Name, email, instrument"></label><h3>Joined players</h3><div id="members"></div><h3>Pending invitations</h3><div id="invites"></div></section>
 <section id="uploadSection" hidden><h2>Upload music</h2><label>Attach to existing song <select id="singleSong"><option value="">New song / suggested title</option></select></label><label>Title <input id="title" maxlength="200" list="titleChoices"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100" list="instrumentChoices"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><div id="parts" hidden></div></section><section id="bulkSection" hidden><h2>Smart bulk import</h2><p>Select individual PDFs or a downloaded Google Drive folder. Scotty suggests titles, sections and instruments from filenames and folders. Review every assignment before publishing. Scores are director-only by default. Attach differently named files to the same song using the song selector. Review ambiguous labels and source bass numbers.</p>
 <label>Choose PDFs <input id="bulkFiles" type="file" multiple accept=".pdf,application/pdf"></label>
 <label>Choose folder (including subfolders) <input id="bulkFolder" type="file" webkitdirectory multiple></label>
@@ -61,7 +64,7 @@ function renderLiveSongs(){
     const info=document.createElement('p');info.textContent=g.category+' · '+g.parts.length+' part(s) · '+instruments;info.style.margin='5px 0';d.append(info);
     const related=[...groups.values()].filter(other=>other!==g&&other.category===g.category&&other.title.replace(/^\d+\.\s+/,'').trim().toLowerCase()===g.title.replace(/^\d+\.\s+/,'').trim().toLowerCase());
     if(related.length){const warning=document.createElement('p');warning.style.color='#f6c57b';warning.textContent='Possible split piece: '+related.map(x=>x.title).join(', ')+'. Live mode matches exact titles and categories; review before calling.';d.append(warning);}
-    const missing=[...new Set(liveMembers.filter(m=>!g.parts.some(p=>p.instrument===m.instrument||p.instrument==='All')).map(m=>m.instrument))];
+    const missing=[...new Set(liveMembers.flatMap(m=>(m.instruments||[m.instrument]).filter(i=>!g.parts.some(p=>p.instrument===i||p.instrument==='All'))))];
     if(missing.length){const warning=document.createElement('small');warning.style.color='#f6c57b';warning.textContent='Missing assigned parts: '+missing.join(', ');d.append(warning,document.createElement('br'));}
     const b=document.createElement('button');const current=liveState?.active&&samePiece(g,liveState);
     b.textContent=current?'Call again':'Call piece';b.style.width='100%';b.onclick=()=>run(async()=>{if(missing.length&&!confirm('Some assigned instruments have no part. Call anyway?'))return;await callLive(g);});d.append(b);
@@ -118,17 +121,10 @@ $('livePreviewPart').onchange=()=>run(previewLive);
 $('liveSearch').oninput=renderLiveSongs;
 window.addEventListener('pagehide',()=>{if(previewUrl)URL.revokeObjectURL(previewUrl);});
 
-async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
-for(const i of check(await db.from('invites').select('*').eq('ensemble_id',e).order('expires_at',{ascending:false}))){
-  const d=document.createElement('div');d.style.cssText='border-top:1px solid #526581;padding:12px 0';
-  const expired=new Date(i.expires_at)<=new Date();
-  const label=document.createElement('p');label.textContent=i.instrument+' • '+(expired?'Expired':'Expires '+new Date(i.expires_at).toLocaleString());d.append(label);
-  const code=document.createElement('input');code.type='text';code.readOnly=true;code.value=i.code;code.setAttribute('aria-label','Invitation code for '+i.instrument);code.style.width='100%';code.onclick=()=>code.select();d.append(code);
-  const copy=document.createElement('button');copy.textContent='Copy code';copy.onclick=async()=>{try{await navigator.clipboard.writeText(i.code);$('inviteStatus').textContent='Code copied. Send it to the player.';}catch(_){code.focus();code.select();$('inviteStatus').textContent='Code selected. Use your device’s Copy command.';}};d.append(copy);
-  if(navigator.share&&!expired){const share=document.createElement('button');share.textContent='Share invitation';share.onclick=async()=>{try{await navigator.share({title:'Scotty ensemble invitation',text:'Join '+$('ensemble').selectedOptions[0].textContent+' as '+i.instrument+' in the Scotty Android app. Sign in with your own account, open Ensembles, and paste this code: '+i.code});}catch(err){if(err.name!=='AbortError')$('inviteStatus').textContent='Could not open sharing. Copy the code instead.';}};d.append(share);}
-  const revoke=document.createElement('button');revoke.textContent='Revoke';revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this invitation?'))return;check(await db.from('invites').delete().eq('code',i.code));await detail();$('inviteStatus').textContent='Invitation revoked.';});d.append(revoke);$('invites').append(d);
-}
-const members=check(await db.from('memberships').select('*').eq('ensemble_id',e));for(const m of members)row($('members'),m.instrument+' • '+m.user_id,'Remove',async()=>{check(await db.from('memberships').delete().eq('ensemble_id',e).eq('user_id',m.user_id));await detail()});
+async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();rosterPending=[];rosterMembers=[];renderRoster();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
+const pending=check(await db.from('invites').select('*').eq('ensemble_id',e).order('expires_at',{ascending:false}));
+const members=check(await db.from('memberships').select('*').eq('ensemble_id',e));
+rosterPending=pending;rosterMembers=members;renderRoster();
 const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));
 await loadLive(e,catalog,members);await refreshSongChoices(e);renderLibrary();
 }
@@ -136,10 +132,10 @@ async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren
 async function session(){const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=!user;$('who').textContent=user?.email||'';if(user)await refresh()}
 bind('googleSignin',async()=>{if(location.protocol!=='https:')throw Error('Open the secure HTTPS version of Scotty first.');check(await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname,queryParams:{prompt:'select_account'}}}));});
 bind('signin',async()=>{if(!$('email').checkValidity()||!val('email'))throw Error('Enter a valid email address.');check(await db.auth.signInWithOtp({email:val('email'),options:{emailRedirectTo:location.origin+location.pathname}}));msg('Check your email for the sign-in link. If it does not arrive, contact the test project administrator.')});
-bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;clearLive();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();showView('live');$('inviteStatus').textContent='';queue=[];queueEnsemble='';$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
+bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;rosterPending=[];rosterMembers=[];rosterDraft=[];rosterDraftEnsemble='';$('rosterFile').value='';$('rosterPreview').replaceChildren();clearLive();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();showView('live');$('inviteStatus').textContent='';queue=[];queueEnsemble='';$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
 bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');check(await db.from('ensembles').insert({name:val('ensembleName')}));$('ensembleName').value='';await refresh()});
-bind('refresh',refresh);$('ensemble').onchange=()=>run(async()=>{closeLibraryEditor();$('inviteStatus').textContent='';await detail()});
-bind('makeInvite',async()=>{const e=selected();$('inviteStatus').textContent='';if(!val('inviteInstrument'))throw Error('Enter an instrument.');check(await db.from('invites').insert({ensemble_id:e,instrument:val('inviteInstrument')}));$('inviteInstrument').value='';await detail();$('inviteStatus').textContent='Invitation created. Copy or share the new code below.';});
+bind('refresh',refresh);$('ensemble').onchange=()=>run(async()=>{closeLibraryEditor();rosterDraft=[];rosterDraftEnsemble='';$('rosterFile').value='';$('rosterPreview').replaceChildren();$('inviteStatus').textContent='';await detail()});
+
 
 async function transferPdf(path,file){
   // Materialize the Android document-provider file before sending it. Do not pass a
@@ -168,7 +164,7 @@ bind('upload',async()=>{const e=selected(),f=$('pdf').files[0];if(!f||!f.name.to
 let queue=[];
 
 let queueEnsemble='',songChoices=[];
-function knownInstruments(){return [...new Set([...liveCatalog.map(p=>p.instrument),...liveMembers.map(m=>m.instrument),'Score','All'])].sort();}
+function knownInstruments(){return [...new Set([...liveCatalog.map(p=>p.instrument),...liveMembers.flatMap(m=>m.instruments||[m.instrument]),'Score','All'])].sort();}
 function songOptions(select,selectedId=''){
  select.replaceChildren();
  const blank=document.createElement('option');blank.value='';blank.textContent='New song / match by reviewed title';select.append(blank);
@@ -419,6 +415,98 @@ function addLibraryPart(song){
   await detail();editLibraryParts(songChoices.find(x=>x.id===song.id));msg('Part added to '+song.title+'.');
  })));
 }
+
+
+let rosterPending=[],rosterMembers=[],rosterDraft=[],rosterDraftEnsemble='';
+function splitParts(value){
+ const parts=[...new Set(value.split(';').map(s=>s.trim()).filter(Boolean))];
+ if(!parts.length||parts.length>20||parts.some(s=>s.length>100))throw Error('Enter 1–20 valid instrument labels separated by semicolons.');
+ return parts;
+}
+function cleanEmail(v){
+ const e=v.trim().toLowerCase();
+ if(e&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)||e.length>320))throw Error('Invalid email: '+e);
+ return e||null;
+}
+function existingEmail(email){return email&&[...rosterMembers,...rosterPending].some(x=>x.email?.toLowerCase()===email);}
+function playerPanel(p,pending){
+ const d=libEl('div','','lib-part');
+ d.append(libEl('strong',p.display_name||p.email||'Unnamed player'));
+ d.append(libEl('p',(p.email||'No email recorded')+' · '+(pending?(new Date(p.expires_at)<=new Date()?'Expired invitation':'Invited — not joined'):'Joined')));
+ const name=libInput(d,'Name',p.display_name||'',200);
+ const instruments=libInput(d,'Assigned parts (semicolon-separated)',(p.instruments||[p.instrument]).join('; '),2000);
+ let email=null;
+ if(pending)email=libInput(d,'Invitation email (optional)',p.email||'',320);
+ const edit=libButton('Save changes',()=>run(async()=>{
+  const e=selected(),parts=splitParts(instruments.value);
+  const values={display_name:name.value.trim()||null,instruments:parts};
+  if(pending){values.email=cleanEmail(email.value);check(await db.from('invites').update(values).eq('ensemble_id',e).eq('code',p.code).select('code').single());}
+  else check(await db.from('memberships').update(values).eq('ensemble_id',e).eq('user_id',p.user_id).select('user_id').single());
+  await detail();msg('Player updated.');
+ }));
+ d.append(edit);
+ if(pending){
+  const code=document.createElement('input');code.value=p.code;code.readOnly=true;code.setAttribute('aria-label','Invitation code');d.append(code);
+  const expired=new Date(p.expires_at)<=new Date();
+  if(!expired)d.append(libButton('Copy invitation',async()=>{const invitation='Join '+$('ensemble').selectedOptions[0].textContent+' in Scotty: https://beamschoice.com/scotty/download/ — Sign in'+(p.email?' with '+p.email:'')+' and enter this code: '+p.code;try{await navigator.clipboard.writeText(invitation);$('inviteStatus').textContent='Invitation copied.';}catch(_){code.select();$('inviteStatus').textContent='Copy the selected code manually.';}}));
+  d.append(libButton('Renew (7 days)',()=>run(async()=>{check(await db.from('invites').update({expires_at:new Date(Date.now()+6.99*86400000).toISOString()}).eq('ensemble_id',selected()).eq('code',p.code).select('code').single());await detail();msg('Invitation renewed.');})));
+  d.append(libButton('Revoke invitation',()=>run(async()=>{if(!confirm('Remove this pending player and revoke their code?'))return;check(await db.from('invites').delete().eq('ensemble_id',selected()).eq('code',p.code));await detail();}),'danger'));
+ }else d.append(libButton('Remove player',()=>run(async()=>{if(!confirm('Remove this player from the ensemble and revoke access?'))return;check(await db.from('memberships').delete().eq('ensemble_id',selected()).eq('user_id',p.user_id));await detail();}),'danger'));
+ return d;
+}
+function renderRoster(){
+ const query=val('playerSearch').toLowerCase();
+ for(const [id,rows,pending] of [['members',rosterMembers,false],['invites',rosterPending,true]]){
+  const root=$(id);root.replaceChildren();
+  for(const p of rows.filter(p=>[p.display_name,p.email,...(p.instruments||[p.instrument])].join(' ').toLowerCase().includes(query)))root.append(playerPanel(p,pending));
+  if(!root.childElementCount)root.append(libEl('p',rows.length?'No matching players.':'None yet.'));
+ }
+}
+$('playerSearch').oninput=renderRoster;
+bind('makeInvite',async()=>{
+ const e=selected(),email=cleanEmail(val('inviteEmail')),parts=splitParts(val('inviteInstrument'));
+ if(existingEmail(email))throw Error('This email already appears on the roster. Edit the existing player instead.');
+ check(await db.from('invites').insert({ensemble_id:e,display_name:val('inviteName')||null,email,instruments:parts,instrument:parts[0]}));
+ for(const id of ['inviteName','inviteEmail','inviteInstrument'])$(id).value='';
+ await detail();$('inviteStatus').textContent='Player added. Copy their invitation below.';
+});
+function parseRosterCSV(text){
+ const rows=[];let row=[],cell='',quoted=false;
+ text=text.replace(/^\uFEFF/,'');
+ for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){cell+='"';i++;}else if(c==='"')quoted=false;else cell+=c;}else if(c==='"'&&cell==='')quoted=true;else if(c===','){row.push(cell);cell='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell='';}else cell+=c;}
+ if(quoted)throw Error('CSV contains an unclosed quote.');
+ row.push(cell);if(row.some(x=>x.trim()))rows.push(row);return rows;
+}
+$('rosterTemplate').onclick=()=>{
+ const url=URL.createObjectURL(new Blob(['name,email,instruments\nExample Player,player@example.com,Snare; Bass 3\n'],{type:'text/csv'}));
+ const a=document.createElement('a');a.href=url;a.download='scotty-roster-template.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$('rosterFile').onchange=()=>run(async()=>{
+ rosterDraft=[];rosterDraftEnsemble=selected();$('rosterPreview').replaceChildren();
+ const f=$('rosterFile').files[0];if(!f)return;if(f.size>1000000)throw Error('CSV must be under 1 MB.');
+ const rows=parseRosterCSV(await f.text());if(rows.length<2||rows.length>501)throw Error('CSV must contain a header and 1–500 players.');
+ const header=rows.shift().map(x=>x.trim().toLowerCase()),ni=header.indexOf('name'),ei=header.indexOf('email'),ii=header.findIndex(x=>x==='instruments'||x==='instrument');
+ if(Math.min(ni,ei,ii)<0)throw Error('Use columns name, email, instruments.');
+ const seen=new Set();const draft=[];
+ for(const [index,row] of rows.entries()){
+  try{const name=(row[ni]||'').trim(),email=cleanEmail(row[ei]||''),parts=splitParts(row[ii]||'');if(!name||name.length>200||!email)throw Error('Name and email are required.');
+   if(seen.has(email)||existingEmail(email)){ $('rosterPreview').append(libEl('p','Skipped duplicate: '+email));continue; }
+   seen.add(email);draft.push({display_name:name,email,instruments:parts,instrument:parts[0]});
+  }catch(e){$('rosterPreview').append(libEl('p','Row '+(index+2)+': '+e.message));}
+ }
+ rosterDraft=draft;
+ for(const p of draft)$('rosterPreview').append(libEl('p',p.display_name+' · '+p.email+' · '+p.instruments.join(', ')));
+ $('rosterPreview').prepend(libEl('strong',draft.length+' invitations ready to review'));
+});
+bind('rosterImport',async()=>{
+ const e=selected();if(e!==rosterDraftEnsemble||!rosterDraft.length)throw Error('Select and review a CSV for this ensemble.');
+ if(!confirm('Create '+rosterDraft.length+' pending roster invitations? No emails are sent.'))return;
+ const latest=[...check(await db.from('memberships').select('email').eq('ensemble_id',e)),...check(await db.from('invites').select('email').eq('ensemble_id',e))];
+ const emails=new Set(latest.map(x=>x.email?.toLowerCase()));
+ const rows=rosterDraft.filter(p=>!emails.has(p.email)).map(p=>({...p,ensemble_id:e}));
+ if(rows.length)check(await db.from('invites').insert(rows));
+ rosterDraft=[];$('rosterFile').value='';$('rosterPreview').replaceChildren();await detail();msg(rows.length+' invitations created. Copy and share each code individually.');
+});
 
 run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
 </script></html>
