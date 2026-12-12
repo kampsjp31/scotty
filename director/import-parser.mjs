@@ -6,7 +6,7 @@ const instrumentKey=s=>tidy(s).toLowerCase().replace(/[.]/g,'').replace(/\b(?:pa
 const aliases=[
  ['Score',/^(?:(?:full|conductor|director|complete|master)\s+)?score(?:\s*\d+)?(?:\s+beam)?$/i],
  ['All',/^(?:all(?:\s+(?:parts|sections|instruments))?|shared score)$/i],
- ['Snare',/^(?:sn(?:are)?\s*(?:dr(?:um)?)?s?|snare drum|sd)$/i],
+ ['Snare',/^(?:sn(?:are)?\s*(?:dr(?:um)?)?s?|snare drum|snarendrum|sd)$/i],
  ['Tenors',/^(?:tenors?|tenor drums?|quads?|quints?|sextets?)$/i],
  ['Cymbals',/^(?:cym(?:bal)?s?|crash cymbals?)$/i],
  ['Drumset',/^(?:drum\s*(?:set|kit)|drums|kit)$/i],
@@ -16,7 +16,8 @@ const aliases=[
  ['Tenor Sax',/^(?:tenor\s*(?:sax(?:ophone)?)|t sax|tsax)$/i],
  ['Bari Sax',/^(?:bari(?:tone)?\s*(?:sax(?:ophone)?)|b sax|bsax)$/i],
  ['Soprano Sax',/^(?:soprano\s*sax(?:ophone)?)$/i],
- ['Trumpet',/^(?:trumpet|tpt|trp|trump|cornet)$/i],
+ ['Trumpet',/^(?:trumpet|tpt|trp|trump)$/i],
+ ['Cornet',/^(?:cornet|cnt)$/i],
  ['Trombone',/^(?:trombone|tbn|trb|trom)$/i],
  ['Bass Trombone',/^(?:bass trombone|bass tbn)$/i],
  ['Mellophone',/^(?:mellophone|mello|mell)$/i],
@@ -68,7 +69,7 @@ function parseName(file,defaultCategory='Repertoire'){
  const stem=stripExt(file.name);
  const parent=path.length>1?tidy(path[path.length-2]):'';
  const source=path.join(' ');
- const packet=/\bpacket|UIC[_ ]Drumline/i.test(source);
+ const packet=/\bpacket\b|^UIC[_ ]Drumline[_ ]/i.test(file.name);
  const category=packet?'Music Packets':/First[_ ]Principles|warm.?ups|flam[_ ]placements/i.test(source)?'Warm-ups':/fight[_ ]song|pep[_ ]band/i.test(source)?'Pep Band':/Dream.?Team.?Funk|The[_ ]Hitcher|Grand[_ ]Train/i.test(source)?'Long Form':/Pep[_ ]Seven|Flim[_ ]Flam|\bWham\b/i.test(source)?'Short Form':defaultCategory;
  const usefulParent=parent&&!/^(?:parts?|music|scores?|warm.?ups|repertoire|drumline|pep band|pdfs?|downloads?|music packets)$/i.test(catalogTitle(parent));
  let title='', inst=null, note='';
@@ -92,7 +93,7 @@ function parseName(file,defaultCategory='Repertoire'){
    title=stem.replace(/\b(?:full|conductor|director|complete|master)?\s*score\d*\b.*$/i,'').replace(/\b(?:eprint|beam)\b/gi,'').replace(/[\s–—-]+\d+$/,'').trim();
  }
  if(packet&&/UIC[_ ]Drumline/i.test(file.name))title='Complete Drumline Packet';
- if(usefulParent&&!packet&&(inst?.label==='Score'||!title||titleKey(title)===titleKey(parent)))title=parent;
+ if(usefulParent&&!packet&&(!title||titleKey(title)===titleKey(parent)||(inst?.label==='Score'&&titleKey(title).startsWith(titleKey(parent)+' '))))title=parent;
  if(!title){title=usefulParent?parent:stem;note='Review title; filename does not identify a piece clearly.';}
  title=catalogTitle(title);
  if(!inst)note+=(note?' ':'')+'Instrument not recognized; assign manually.';
