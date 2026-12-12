@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Scotty | Android testing</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101827;color:#e5edf8}*{box-sizing:border-box}body{margin:0}main{max-width:760px;margin:auto;padding:24px}a{color:#b2cbff}header{display:flex;align-items:center;justify-content:space-between;gap:14px}header a{text-decoration:none}h1{font-size:clamp(2.8rem,9vw,4.4rem);margin:.5rem 0;letter-spacing:-.05em}h2{font-size:1.3rem;margin-top:0}p,li{line-height:1.6}section{padding:22px;background:#1e293b;border:1px solid #37465d;border-radius:16px;margin:20px 0}.muted{color:#aebed4}.cta{display:block;background:#a9c4ff;color:#10203d;font-weight:750;text-align:center;text-decoration:none;padding:16px;border-radius:10px}.cta[hidden]{display:none}.warning{border-left:3px solid #e6b976;padding-left:12px;color:#f4d6a7}li{padding-bottom:8px}code{overflow-wrap:anywhere}footer{font-size:.875rem;color:#aebed4}small{line-height:1.5}button{font:inherit}a:focus-visible{outline:3px solid #fff;outline-offset:4px}
+</style>
+</head>
+<body><main>
+<header><strong>SCOTTY</strong><a href="../">Director dashboard ↗</a></header>
+<h1>Your music.<br>Your ensemble.</h1>
+<p class="muted">Android testing program · Invitation-only cloud pilot</p>
+<section><h2>Download Scotty for Android</h2>
+<p id="releaseStatus" role="status">Checking the available test build…</p>
+<a class="cta" id="download" hidden>Download APK</a>
+<p><a id="release" href="https://github.com/kampsjp31/scotty/releases">View published builds on GitHub</a> <span id="checksumArea" hidden> · <a id="checksum">SHA-256 checksum</a></span></p>
+<p class="warning">This is an experimental, debug-signed Android build, not a Google Play release. Only install it if you have agreed to test Scotty. Do not disable Google Play Protect or bypass security restrictions. iPhone and iPad are not supported yet.</p>
+</section>
+<section><h2>1. Install the app</h2><ol>
+<li>Open this page in the browser on your Android phone or tablet. Tap <strong>Download APK</strong>. No GitHub account or ZIP extraction is required.</li>
+<li>Open the downloaded <code>scotty.apk</code> file in your downloads.</li>
+<li>If Android asks for permission to install from this browser or file manager, review the prompt and, if you choose to proceed, enable <strong>Allow from this source</strong> for that app only. Return to the installer and tap <strong>Install</strong>. Keep Play Protect enabled. If the device blocks the app for a security or policy reason, contact the director rather than bypassing it.</li>
+<li>Open Scotty. You can turn off the temporary install permission afterward.</li></ol>
+<p class="muted"><a href="https://support.google.com/pixelphone/answer/7391672">Official Android installation guidance</a></p>
+</section>
+<section><h2>2. Join your test ensemble</h2><ol>
+<li>Ask your director to add your Google account to the authorized pilot testers and send you an invitation code for your instrument. The Google sign-in configuration is currently in testing mode.</li>
+<li>Open Scotty, tap <strong>Ensembles</strong>, then <strong>Continue with Google</strong>. Use your authorized test account.</li>
+<li>Paste your private invitation code and tap <strong>Join ensemble</strong>.</li>
+<li>Open your assigned test music. Tap <strong>Refresh assigned music</strong> if needed.</li>
+</ol></section>
+<section><h2>3. Test live performance</h2><ol>
+<li>Under your ensemble, tap <strong>Follow live performance</strong>. Keep the app open and connected to the internet.</li>
+<li>When your director calls a piece, your assigned instrumental part should open automatically.</li>
+<li>Try scrolling and zooming, then ask the director to call another piece. Check that your screen switches to the correct part.</li>
+<li>Tell your director if a part is missing, the wrong part opens, or the display is slow to change. Include your device model, Android version and a screenshot with any personal details and invite codes hidden.</li>
+</ol></section>
+<section><h2>Updating Scotty</h2><p>Return to this page for the latest published test APK. Try installing over the existing app. Test builds may use different signing keys, so Android may reject an in-place update. Contact your director before uninstalling: uninstalling removes locally imported PDFs and local set lists. Cloud accounts and assignments are stored separately.</p></section>
+<footer>Development pilot only. Use authorized test accounts and original or authorized test music. Do not upload confidential information or real student records. <a href="https://github.com/kampsjp31/scotty">Project source</a>.</footer>
+</main>
+<script>
+(async()=>{
+ const status=document.getElementById('releaseStatus');
+ try{
+   const response=await fetch('https://api.github.com/repos/kampsjp31/scotty/releases?per_page=30',{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});
+   if(!response.ok)throw Error('Release lookup unavailable');
+   const releases=await response.json();
+   const build=releases.filter(r=>!r.draft&&r.tag_name.startsWith('android-beta-')&&r.assets.some(a=>a.name==='scotty.apk'&&a.state==='uploaded')).sort((a,b)=>Number(b.tag_name.split('-')[2])-Number(a.tag_name.split('-')[2])||Number(b.tag_name.split('-')[3])-Number(a.tag_name.split('-')[3]))[0];
+   if(!build){status.textContent='The first public test APK has not been published yet. Check the GitHub release list.';return;}
+   const asset=build.assets.find(a=>a.name==='scotty.apk');
+   const dl=document.getElementById('download');
+   dl.href=asset.browser_download_url;dl.hidden=false;
+   status.textContent=build.name+' · '+Math.round(asset.size/1000000)+' MB · Published '+new Date(build.published_at).toLocaleDateString();
+   document.getElementById('release').href=build.html_url;
+   const checksum=build.assets.find(a=>a.name==='scotty.apk.sha256');
+   if(checksum){document.getElementById('checksum').href=checksum.browser_download_url;document.getElementById('checksumArea').hidden=false;}
+ }catch(e){status.textContent='Could not check for a test APK. Use the GitHub release list below to find the newest Android beta.';}
+})();
+</script></body></html>
