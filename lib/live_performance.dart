@@ -1,3 +1,4 @@
+import 'performance_display.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -150,7 +151,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   }
   void retry(){if(!allowed)return;generation++;setState((){commandId=null;message='Connecting to director…';});unawaited(sync());}
   @override
-  Widget build(BuildContext context)=>Scaffold(
+  Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
     appBar:AppBar(title:Text(title??widget.ensembleName),actions:[
       IconButton(onPressed:retry,tooltip:'Retry connection or part',icon:const Icon(Icons.refresh)),
     ]),
@@ -170,7 +171,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
         Text(message,textAlign:TextAlign.center),
         const SizedBox(height:16),
         OutlinedButton(onPressed:retry,child:const Text('Retry')),
-      ]))):PdfViewer.data(pdf!,key:ValueKey('$commandId-$currentPartId'),sourceName:currentPartId!)),
+      ]))):PdfViewer.data(pdf!,key:ValueKey('$commandId-$currentPartId'),sourceName:currentPartId!,params:musicViewerParams)),
     ])),
-  );
+  ));
 }
