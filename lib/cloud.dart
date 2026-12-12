@@ -20,7 +20,7 @@ class _CloudScreenState extends State<CloudScreen> {
   StreamSubscription<AuthState>? authSubscription;
   bool busy=false, pendingRefresh=false;
   String status='';
-  List<Map<String,dynamic>> ensembles=[], parts=[], memberships=[];
+  List<Map<String,dynamic>> ensembles=[], parts=[], memberships=[], preferences=[];
   @override
   void initState(){
     super.initState();
@@ -28,7 +28,7 @@ class _CloudScreenState extends State<CloudScreen> {
     authSubscription=db.auth.onAuthStateChange.listen((state){
       if(!mounted)return;
       if(state.event==AuthChangeEvent.signedOut){
-        setState((){ensembles=[];parts=[];memberships=[];status='';});
+        setState((){ensembles=[];parts=[];memberships=[];preferences=[];status='';});
       } else if(state.event==AuthChangeEvent.signedIn){
         if(busy){pendingRefresh=true;}else{refresh();}
       }
@@ -56,8 +56,34 @@ class _CloudScreenState extends State<CloudScreen> {
     final e=await db.from('ensembles').select('id,name').order('name');
     final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
     final m=await db.from('memberships').select('ensemble_id,instrument,instruments').eq('user_id',id);
-    if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);});
+    final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);
+    if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);});
   }
+  List<String> defaultChoices(Map<String,dynamic> m){
+    final assigned=List<String>.from(m['instruments'] as List);
+    return {...assigned,...parts.where((p)=>p['ensemble_id']==m['ensemble_id']).map((p)=>p['instrument'] as String)}.where((i)=>i!='All'&&i!='Score').toList();
+  }
+  String? defaultPart(Map<String,dynamic> m){
+    final choices=defaultChoices(m);
+    for(final p in preferences.where((p)=>p['ensemble_id']==m['ensemble_id'])){
+      final saved=p['default_part'] as String;
+      if(choices.contains(saved))return saved;
+    }
+    return choices.isEmpty?null:choices.first;
+  }
+  Future<void> saveDefault(Map<String,dynamic> m,String? part)=>run(()async{
+    if(part==null||!defaultChoices(m).contains(part))return;
+    final user=db.auth.currentUser?.id;
+    if(user==null)return;
+    final existing=await db.from('player_preferences').select('default_part').eq('ensemble_id',m['ensemble_id']).eq('user_id',user).maybeSingle();
+    if(existing==null){
+      await db.from('player_preferences').insert({'ensemble_id':m['ensemble_id'],'user_id':user,'default_part':part});
+    }else{
+      await db.from('player_preferences').update({'default_part':part}).eq('ensemble_id',m['ensemble_id']).eq('user_id',user).select('default_part').single();
+    }
+    await load();
+    if(mounted)setState(()=>status='Default performance part saved: $part');
+  });
   Future<void> refresh()=>run(load);
   Future<void> google()=>run(()async{
     final launched=await db.auth.signInWithOAuth(
@@ -136,7 +162,7 @@ class _CloudScreenState extends State<CloudScreen> {
         TextButton(onPressed:busy?null:()=>auth(true),child:const Text('Create test account by email')),
       ]else...[
         Text(user.email??'Signed in'),
-        TextButton(onPressed:busy?null:()=>run(()async{await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];});}),child:const Text('Sign out')),
+        TextButton(onPressed:busy?null:()=>run(()async{await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];preferences=[];});}),child:const Text('Sign out')),
         TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
         FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble')),
         OutlinedButton.icon(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh),label:const Text('Refresh assigned music')),
@@ -145,8 +171,17 @@ class _CloudScreenState extends State<CloudScreen> {
         for(final e in ensembles)...[
           const SizedBox(height:20),
           Text(e['name'] as String,style:Theme.of(context).textTheme.titleLarge),
-          for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))
-            Text('Assigned parts: '+(m['instruments'] as List).join(', ')),
+          for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))...[
+            Text('Director assignments: '+(m['instruments'] as List).join(', ')),
+            if(defaultChoices(m).isNotEmpty) DropdownButtonFormField<String>(
+              key:ValueKey("${e['id']}-${defaultPart(m)}-${defaultChoices(m).join('|')}"),
+              initialValue:defaultPart(m),isExpanded:true,
+              decoration:const InputDecoration(labelText:'Default performance part'),
+              items:defaultChoices(m).map((i)=>DropdownMenuItem<String>(value:i,child:Text(i))).toList(),
+              onChanged:busy?null:(i)=>saveDefault(m,i),
+            ),
+            const Text('Choose your usual part. You can switch to another authorized part during a live song.'),
+          ],
           if(memberships.any((m)=>m['ensemble_id']==e['id']))
             FilledButton.icon(onPressed:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String))),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
           if(!parts.any((p)=>p['ensemble_id']==e['id']))
