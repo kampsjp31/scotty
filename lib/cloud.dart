@@ -19,7 +19,7 @@ class _CloudScreenState extends State<CloudScreen> {
   StreamSubscription<AuthState>? authSubscription;
   bool busy=false, pendingRefresh=false;
   String status='';
-  List<Map<String,dynamic>> ensembles=[], parts=[];
+  List<Map<String,dynamic>> ensembles=[], parts=[], memberships=[];
   @override
   void initState(){
     super.initState();
@@ -27,7 +27,7 @@ class _CloudScreenState extends State<CloudScreen> {
     authSubscription=db.auth.onAuthStateChange.listen((state){
       if(!mounted)return;
       if(state.event==AuthChangeEvent.signedOut){
-        setState((){ensembles=[];parts=[];status='';});
+        setState((){ensembles=[];parts=[];memberships=[];status='';});
       } else if(state.event==AuthChangeEvent.signedIn){
         if(busy){pendingRefresh=true;}else{refresh();}
       }
@@ -54,7 +54,8 @@ class _CloudScreenState extends State<CloudScreen> {
     if(id==null)return;
     final e=await db.from('ensembles').select('id,name').order('name');
     final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
-    if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);});
+    final m=await db.from('memberships').select('ensemble_id,instrument').eq('user_id',id);
+    if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);});
   }
   Future<void> refresh()=>run(load);
   Future<void> google()=>run(()async{
@@ -89,7 +90,17 @@ class _CloudScreenState extends State<CloudScreen> {
       if(mounted)setState(()=>status='Paste the complete invitation code from your director.');
       return;
     }
-    await db.rpc('redeem_scotty_invite',params:{'p_code':code});
+    try {
+      await db.rpc('redeem_scotty_invite',params:{'p_code':code});
+    } on PostgrestException catch(e) {
+      if(e.code=='23505'){
+        await load();
+        if(mounted)setState(()=>status='You are already a member of this ensemble. Ask your director to change your instrument assignment if needed. The new invitation was not used.');
+        return;
+      }
+      if(mounted)setState(()=>status=e.message);
+      return;
+    }
     invite.clear();
     await load();
     if(mounted)setState(()=>status='Ensemble joined.');
@@ -124,7 +135,7 @@ class _CloudScreenState extends State<CloudScreen> {
         TextButton(onPressed:busy?null:()=>auth(true),child:const Text('Create test account by email')),
       ]else...[
         Text(user.email??'Signed in'),
-        TextButton(onPressed:busy?null:()=>run(()async{await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];});}),child:const Text('Sign out')),
+        TextButton(onPressed:busy?null:()=>run(()async{await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];});}),child:const Text('Sign out')),
         TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
         FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble')),
         OutlinedButton.icon(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh),label:const Text('Refresh assigned music')),
@@ -133,6 +144,10 @@ class _CloudScreenState extends State<CloudScreen> {
         for(final e in ensembles)...[
           const SizedBox(height:20),
           Text(e['name'] as String,style:Theme.of(context).textTheme.titleLarge),
+          for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))
+            Text('Assigned instrument: '+(m['instrument'] as String)),
+          if(!parts.any((p)=>p['ensemble_id']==e['id']))
+            const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('No assigned music yet.')),
           for(final p in parts.where((p)=>p['ensemble_id']==e['id']))
             Card(child:ListTile(leading:const Icon(Icons.picture_as_pdf),title:Text(p['title'] as String),subtitle:Text("${p['instrument']} • ${p['category']}"),onTap:busy?null:()=>open(p))),
         ],
