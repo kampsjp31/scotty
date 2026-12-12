@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scotty | Director</title>
+<style>body{font:16px system-ui;margin:0;background:#101827;color:#e5edf8}main{max-width:900px;margin:auto;padding:30px}h1{margin-bottom:4px}section{background:#1e293b;padding:20px;border-radius:12px;margin:16px 0}input,select,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #526581;margin:5px 0;max-width:100%;box-sizing:border-box}input,select{background:#101827;color:white}button{background:#91b5ff;color:#14223b;cursor:pointer}label{display:block}code{overflow-wrap:anywhere}small{color:#a9bbd3}#msg{white-space:pre-wrap;overflow-wrap:anywhere} [hidden]{display:none!important}</style>
+<main><h1>Scotty</h1><small>Director dashboard · development pilot</small><p id="msg" role="status"></p>
+<section id="login"><label>Email <input id="email" type="email"></label><label>Password <input id="pw" type="password"></label><button id="signin">Sign in</button> <button id="signup">Create test account</button></section>
+<div id="workspace" hidden><p id="who"></p><button id="logout">Sign out</button>
+<section><h2>Ensembles</h2><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button><br><label>Manage <select id="ensemble"></select></label><button id="refresh">Refresh</button></section>
+<section><h2>Invite a player</h2><p>One-use invitation, expires in seven days. Assign the exact instrument name used for parts.</p><input id="inviteInstrument" placeholder="e.g. Bass 3" maxlength="100"> <button id="makeInvite">Generate invite</button><div id="invites"></div><h3>Members</h3><div id="members"></div></section>
+<section><h2>Upload music</h2><label>Title <input id="title" maxlength="200"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><h3>Parts</h3><div id="parts"></div></section></div></main>
+<script type="module">
+import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.89.0';
+const db=createClient('https://juxbjkgyitqimwqswbxj.supabase.co','sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt');
+const $=id=>document.getElementById(id), val=id=>$(id).value.trim(), msg=s=>$('msg').textContent=s;
+let user=null,busy=false;
+function check(r){if(r.error)throw r.error;return r.data;}
+async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);msg('');try{await fn()}catch(e){msg(e.message||String(e))}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
+const bind=(id,fn)=>$(id).onclick=()=>run(fn);
+function row(root,text,action,fn){const p=document.createElement('p');p.textContent=text+' ';if(action){const b=document.createElement('button');b.textContent=action;b.onclick=()=>run(fn);p.append(b)}root.append(p)}
+function selected(){const e=val('ensemble');if(!e)throw Error('Create or select an ensemble first.');return e;}
+async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e)return;
+for(const i of check(await db.from('invites').select('*').eq('ensemble_id',e)))row($('invites'),i.instrument+' • '+i.code+' • expires '+new Date(i.expires_at).toLocaleDateString(),'Revoke',async()=>{check(await db.from('invites').delete().eq('code',i.code));await detail()});
+for(const m of check(await db.from('memberships').select('*').eq('ensemble_id',e)))row($('members'),m.instrument+' • '+m.user_id,'Remove',async()=>{check(await db.from('memberships').delete().eq('ensemble_id',e).eq('user_id',m.user_id));await detail()});
+for(const p of check(await db.from('parts').select('*').eq('ensemble_id',e).order('title')))row($('parts'),p.title+' — '+p.instrument,'Delete',async()=>{if(!confirm('Delete this part?'))return;check(await db.storage.from('scotty-music').remove([p.object_path]));check(await db.from('parts').delete().eq('id',p.id));await detail()});
+}
+async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren();for(const e of check(await db.from('ensembles').select('id,name').eq('owner_id',user.id).order('name'))){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;$('ensemble').append(o)}if([...$('ensemble').options].some(o=>o.value===old))$('ensemble').value=old;await detail()}
+async function session(){const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=!user;$('who').textContent=user?.email||'';if(user)await refresh()}
+bind('signin',async()=>{check(await db.auth.signInWithPassword({email:val('email'),password:$('pw').value}));$('pw').value='';await session()});
+bind('signup',async()=>{const r=check(await db.auth.signUp({email:val('email'),password:$('pw').value}));$('pw').value='';if(!r.session)msg('Confirm your email, then sign in.');else await session()});
+bind('logout',async()=>{check(await db.auth.signOut());user=null;for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
+bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');check(await db.from('ensembles').insert({name:val('ensembleName')}));$('ensembleName').value='';await refresh()});
+bind('refresh',refresh);$('ensemble').onchange=()=>run(detail);
+bind('makeInvite',async()=>{const e=selected();if(!val('inviteInstrument'))throw Error('Enter an instrument.');check(await db.from('invites').insert({ensemble_id:e,instrument:val('inviteInstrument')}));await detail()});
+bind('upload',async()=>{const e=selected(),f=$('pdf').files[0];if(!f||!f.name.toLowerCase().endsWith('.pdf')||f.size>26214400||!val('title')||!val('instrument')||!val('category')||!$('authorized').checked)throw Error('Provide all fields, an authorized PDF under 25 MB, and confirm rights.');const signature=new TextDecoder().decode(await f.slice(0,5).arrayBuffer());if(signature!=='%PDF-')throw Error('Not a PDF.');const p=check(await db.from('parts').insert({ensemble_id:e,title:val('title'),instrument:val('instrument'),category:val('category')}).select().single());const upload=await db.storage.from('scotty-music').upload(p.object_path,f,{contentType:'application/pdf',upsert:false});if(upload.error){await db.from('parts').delete().eq('id',p.id);throw upload.error} $('pdf').value='';$('authorized').checked=false;await detail();msg('Part uploaded. Players can refresh their assigned music.')});
+run(session);
+</script></html>

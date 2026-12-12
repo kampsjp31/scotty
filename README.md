@@ -1,10 +1,10 @@
-# Scotty — 0.1.0 prototype
-Independent digital music library for ensembles. Android first, Flutter foundation for future iOS.
-## Try it
-In GitHub Actions, open **Build Android prototype**, select the latest successful run and download **scotty-debug-apk**. Unzip and install the APK on a test Android device. Debug builds are not store releases.
-## Development
-Install current stable Flutter and Android SDK. Run `flutter create --platforms=android --org com.scottyapp --project-name scotty --no-pub .` if native files are absent (do not overwrite the existing Dart app or pubspec); or generate a separate shell and copy its android directory and .metadata as the workflow does. Then `flutter pub get`, `flutter analyze`, `flutter run`.
-## Included
-Original demo rhythm exercises, local PDF imports, search, offline storage, PDF zoom/scroll, and a local editable set list.
-## Not yet included
-Accounts, actual ensembles, instrument assignment, cloud sync, annotations, director dashboard, iOS build. Demo ensemble is just a label. This app is not ready for student use. No real student data, licensed music or secrets in this repository. Keep all backend access policies private by default. The application ID is a temporary development identifier; review before release.
+# Scotty 0.2 — cloud pilot
+The existing Android local library remains available. Cloud pilot adds Supabase email authentication, one-use ensemble invitations, instrument-specific PDF delivery, and a browser director dashboard.
+## Backend setup (required before testing)
+In the NEW Scotty project, open SQL Editor, paste and run the complete file [0001_scotty.sql](supabase/migrations/0001_scotty.sql) once. It uses a transaction, private storage, row-level security and scoped invitations. Do not rerun after success. Keep email confirmation enabled. Use synthetic accounts and original music only. No production security review has been performed.
+## Director dashboard
+Download the repository ZIP from GitHub, unzip, open Terminal in the extracted folder, run `python3 -m http.server 8765 --bind 127.0.0.1`, then visit http://localhost:8765/director/. If needed, configure the Supabase test Auth Site URL to http://localhost:8765/director/ for email confirmation; do not disable email confirmation. The dashboard imports a pinned Supabase JS SDK from esm.sh; host separately for deployment. No GitHub Pages required.
+## Android
+Download the latest successful **scotty-debug-apk** artifact from GitHub Actions. On the Ensembles tab, sign in with a different test account, redeem a one-use invitation, refresh, and open a PDF. Local imports and set lists are unchanged. Cloud music is online only; no sync/download cache yet.
+## Security acceptance checks
+Test two unrelated directors, two differently assigned student accounts, an uninvited user and unauthenticated access. Verify only the intended instrument or All is visible, direct file access fails for outsiders, a code cannot be reused, and removal blocks future downloads. Previously viewed files cannot be remotely erased. Do not use actual student information or copyrighted music until rights, access controls, institutional review and production security are verified. Publishable key is client-side; never commit service role keys, database passwords or tokens.

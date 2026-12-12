@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'cloud.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -7,8 +9,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Supabase.initialize(url: scottyUrl, publishableKey: scottyKey);
+    scottyCloudReady=true;
+  } catch (_) { scottyCloudReady=false; }
   runApp(const Scotty());
 }
 
@@ -158,13 +164,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if(busy) const LinearProgressIndicator(),
       if(error!=null) Padding(padding:const EdgeInsets.all(12),child:Text(error!)),
       Expanded(child:IndexedStack(index:tab,children:[
-        library(),setList(),
+        library(),setList(),const CloudScreen(),
         const Padding(padding:EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('Scotty 0.1.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+          Text('Scotty 0.2.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
           SizedBox(height:12),
-          Text('Local prototype. No account or server connected. Imported PDFs are copied into private app storage. Use only authorized music.'),
+          Text('Local library plus an optional cloud pilot. Imported PDFs are copied into private app storage. Use only authorized music.'),
           SizedBox(height:16),
-          Text('Next: director dashboard, accounts, instrument assignments, cloud distribution and annotations.'),
+          Text('Cloud music is online only. Annotations and automatic synchronization are planned.'),
         ])),
       ])),
     ]),
@@ -172,6 +178,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(i)=>setState(()=>tab=i),destinations:const [
       NavigationDestination(icon:Icon(Icons.library_music_outlined),label:'Library'),
       NavigationDestination(icon:Icon(Icons.queue_music),label:'Set list'),
+      NavigationDestination(icon:Icon(Icons.groups_outlined),label:'Ensembles'),
       NavigationDestination(icon:Icon(Icons.info_outline),label:'About'),
     ]),
   );

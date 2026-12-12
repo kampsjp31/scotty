@@ -23,6 +23,7 @@ jobs:
           cp -R "$RUNNER_TEMP/scotty_shell/android" .
           cp "$RUNNER_TEMP/scotty_shell/.metadata" .
           sed -i 's/android:label="scotty"/android:label="Scotty"/' android/app/src/main/AndroidManifest.xml
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --debug
