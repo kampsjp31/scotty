@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scotty | Director</title>
 <style>body{font:16px system-ui;margin:0;background:#101827;color:#e5edf8}main{max-width:900px;margin:auto;padding:30px}h1{margin-bottom:4px}section{background:#1e293b;padding:20px;border-radius:12px;margin:16px 0}input,select,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #526581;margin:5px 0;max-width:100%;box-sizing:border-box}input,select{background:#101827;color:white}button{background:#91b5ff;color:#14223b;cursor:pointer}label{display:block}code{overflow-wrap:anywhere}small{color:#a9bbd3}#msg{white-space:pre-wrap;overflow-wrap:anywhere} [hidden]{display:none!important}</style>
 <main><h1>Scotty</h1><small>Director dashboard · development pilot · test accounts and original music only</small><p id="msg" role="status"></p>
-<section id="login"><label>Email <input id="email" type="email" autocomplete="email"></label><button id="signin">Email me a sign-in link</button><p>Use an authorized test email address. Open the link in this browser. No password is needed. Refreshing the page may require signing in again.</p></section>
+<section id="login"><button id="googleSignin">Continue with Google</button><p>Recommended: use your own Google account. No Scotty confirmation email is needed. Google sign-in requires the provider to be enabled in Supabase.</p><details><summary>Alternative: email sign-in</summary><label>Email <input id="email" type="email" autocomplete="email"></label><button id="signin">Email me a sign-in link</button><p>Use an authorized test address. Copy the email sign-in link and open it in this same browser tab. The test email service has a low sending limit.</p></details><p><small>Your session survives refreshes in this tab. Sign out when finished, especially on a shared computer.</small></p></section>
 <div id="workspace" hidden><p id="who"></p><button id="logout">Sign out</button>
 <section><h2>Ensembles</h2><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button><br><label>Manage <select id="ensemble"></select></label><button id="refresh">Refresh</button></section>
 <section><h2>Invite a player</h2><p>Create a single-use invitation code for one player (expires in seven days). This does not send an email. Copy the code and send it to the player. They must open Scotty on Android, sign in with their own test account, then paste the code under Ensembles → Join ensemble. The director account cannot redeem its own ensemble invitations. Match the instrument name to the uploaded parts.</p><input id="inviteInstrument" placeholder="e.g. Bass 3" maxlength="100"> <button id="makeInvite">Generate invite</button><p id="inviteStatus" role="status" aria-live="polite"></p><div id="invites"></div><h3>Members</h3><div id="members"></div></section>
@@ -15,11 +15,11 @@
 <pre id="bulkResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section></div></main>
 <script type="module">
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.89.0';
-const db=createClient('https://juxbjkgyitqimwqswbxj.supabase.co','sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt',{auth:{persistSession:false,flowType:'implicit',detectSessionInUrl:true}});
+const db=createClient('https://juxbjkgyitqimwqswbxj.supabase.co','sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt',{auth:{persistSession:true,storage:window.sessionStorage,storageKey:'scotty-director-auth-v1',flowType:'pkce',detectSessionInUrl:true}});
 const $=id=>document.getElementById(id), val=id=>$(id).value.trim(), msg=s=>$('msg').textContent=s;
 let user=null,busy=false;
 function check(r){if(r.error)throw r.error;return r.data;}
-async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);msg('');try{await fn()}catch(e){msg(e.message||String(e))}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
+async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);msg('');try{await fn()}catch(e){msg(e.code==='over_email_send_rate_limit'?'Email sending limit reached. Use Google sign-in once configured, or try again later.':e.message||String(e))}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
 const bind=(id,fn)=>$(id).onclick=()=>run(fn);
 function row(root,text,action,fn){const p=document.createElement('p');p.textContent=text+' ';if(action){const b=document.createElement('button');b.textContent=action;b.onclick=()=>run(fn);p.append(b)}root.append(p)}
 function selected(){const e=val('ensemble');if(!e)throw Error('Create or select an ensemble first.');return e;}
@@ -38,8 +38,9 @@ for(const p of check(await db.from('parts').select('*').eq('ensemble_id',e).orde
 }
 async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren();for(const e of check(await db.from('ensembles').select('id,name').eq('owner_id',user.id).order('name'))){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;$('ensemble').append(o)}if([...$('ensemble').options].some(o=>o.value===old))$('ensemble').value=old;await detail()}
 async function session(){const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=!user;$('who').textContent=user?.email||'';if(user)await refresh()}
+bind('googleSignin',async()=>{if(location.protocol!=='https:')throw Error('Open the secure HTTPS version of Scotty first.');check(await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname,queryParams:{prompt:'select_account'}}}));});
 bind('signin',async()=>{if(!$('email').checkValidity()||!val('email'))throw Error('Enter a valid email address.');check(await db.auth.signInWithOtp({email:val('email'),options:{emailRedirectTo:location.origin+location.pathname}}));msg('Check your email for the sign-in link. If it does not arrive, contact the test project administrator.')});
-bind('logout',async()=>{check(await db.auth.signOut());user=null;$('inviteStatus').textContent='';queue=[];$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
+bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;$('inviteStatus').textContent='';queue=[];$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
 bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');check(await db.from('ensembles').insert({name:val('ensembleName')}));$('ensembleName').value='';await refresh()});
 bind('refresh',refresh);$('ensemble').onchange=()=>run(async()=>{$('inviteStatus').textContent='';await detail()});
 bind('makeInvite',async()=>{const e=selected();$('inviteStatus').textContent='';if(!val('inviteInstrument'))throw Error('Enter an instrument.');check(await db.from('invites').insert({ensemble_id:e,instrument:val('inviteInstrument')}));$('inviteInstrument').value='';await detail();$('inviteStatus').textContent='Invitation created. Copy or share the new code below.';});
@@ -122,5 +123,5 @@ bind('bulkUpload',async()=>{
   await detail();msg('Bulk import finished: '+ok+' uploaded, '+skipped+' skipped, '+failed+' failed.');
 });
 
-run(session);
+run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
 </script></html>
