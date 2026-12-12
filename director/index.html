@@ -5,7 +5,14 @@
 <div id="workspace" hidden><p id="who"></p><button id="logout">Sign out</button>
 <section><h2>Ensembles</h2><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button><br><label>Manage <select id="ensemble"></select></label><button id="refresh">Refresh</button></section>
 <section><h2>Invite a player</h2><p>One-use invitation, expires in seven days. Assign the exact instrument name used for parts.</p><input id="inviteInstrument" placeholder="e.g. Bass 3" maxlength="100"> <button id="makeInvite">Generate invite</button><div id="invites"></div><h3>Members</h3><div id="members"></div></section>
-<section><h2>Upload music</h2><label>Title <input id="title" maxlength="200"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><h3>Parts</h3><div id="parts"></div></section></div></main>
+<section><h2>Upload music</h2><label>Title <input id="title" maxlength="200"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><h3>Parts</h3><div id="parts"></div></section><section><h2>Smart bulk import</h2><p>Select individual PDFs or a downloaded Google Drive folder. Scotty suggests titles, sections and instruments from filenames and folders. Review every assignment before publishing. Scores, ambiguous labels and bass numbers from source editions require a deliberate assignment.</p>
+<label>Choose PDFs <input id="bulkFiles" type="file" multiple accept=".pdf,application/pdf"></label>
+<label>Choose folder (including subfolders) <input id="bulkFolder" type="file" webkitdirectory multiple></label>
+<label>Default category <input id="bulkDefault" value="Repertoire" maxlength="100"></label>
+<p id="bulkCount" role="status"></p><div id="bulkRows"></div>
+<label><input type="checkbox" id="bulkRights"> I have permission to distribute all selected files digitally and have reviewed the assignments.</label>
+<button id="bulkUpload">Upload reviewed parts</button><button id="bulkClear">Clear queue</button>
+<pre id="bulkResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section></div></main>
 <script type="module">
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.89.0';
 const db=createClient('https://juxbjkgyitqimwqswbxj.supabase.co','sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt',{auth:{persistSession:false,flowType:'implicit',detectSessionInUrl:true}});
@@ -24,10 +31,88 @@ for(const p of check(await db.from('parts').select('*').eq('ensemble_id',e).orde
 async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren();for(const e of check(await db.from('ensembles').select('id,name').eq('owner_id',user.id).order('name'))){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;$('ensemble').append(o)}if([...$('ensemble').options].some(o=>o.value===old))$('ensemble').value=old;await detail()}
 async function session(){const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=!user;$('who').textContent=user?.email||'';if(user)await refresh()}
 bind('signin',async()=>{if(!$('email').checkValidity()||!val('email'))throw Error('Enter a valid email address.');check(await db.auth.signInWithOtp({email:val('email'),options:{emailRedirectTo:location.origin+location.pathname}}));msg('Check your email for the sign-in link. If it does not arrive, contact the test project administrator.')});
-bind('logout',async()=>{check(await db.auth.signOut());user=null;for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
+bind('logout',async()=>{check(await db.auth.signOut());user=null;queue=[];$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
 bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');check(await db.from('ensembles').insert({name:val('ensembleName')}));$('ensembleName').value='';await refresh()});
 bind('refresh',refresh);$('ensemble').onchange=()=>run(detail);
 bind('makeInvite',async()=>{const e=selected();if(!val('inviteInstrument'))throw Error('Enter an instrument.');check(await db.from('invites').insert({ensemble_id:e,instrument:val('inviteInstrument')}));await detail()});
 bind('upload',async()=>{const e=selected(),f=$('pdf').files[0];if(!f||!f.name.toLowerCase().endsWith('.pdf')||f.size>26214400||!val('title')||!val('instrument')||!val('category')||!$('authorized').checked)throw Error('Provide all fields, an authorized PDF under 25 MB, and confirm rights.');const signature=new TextDecoder().decode(await f.slice(0,5).arrayBuffer());if(signature!=='%PDF-')throw Error('Not a PDF.');const p=check(await db.from('parts').insert({ensemble_id:e,title:val('title'),instrument:val('instrument'),category:val('category')}).select().single());const upload=await db.storage.from('scotty-music').upload(p.object_path,f,{contentType:'application/pdf',upsert:false});if(upload.error){await db.from('parts').delete().eq('id',p.id);throw upload.error} $('pdf').value='';$('authorized').checked=false;await detail();msg('Part uploaded. Players can refresh their assigned music.')});
+
+let queue=[];
+const tidy=s=>s.replace(/_/g,' ').replace(/\s+/g,' ').trim();
+const titleCase=s=>s===s.toUpperCase()||s===s.toLowerCase()?s.replace(/\b\w/g,c=>c.toUpperCase()):s;
+function infer(file){
+  const path=(file.webkitRelativePath||file.name).split('/');
+  const stem=tidy(file.name.replace(/\.pdf$/i,'').replace(/\.mus$/i,''));
+  const parent=tidy(path.length>1?path[path.length-2]:'');
+  const source=path.join(' ');
+  const packet=/\bpacket|UIC[_ ]Drumline/i.test(source);
+  const bass=stem.match(/\bbass(?:\s+drum)?[\s-]*(\d+)\b/i);
+  const tenorCount=stem.match(/\btenors?[\s-]*([56])[\s-]*drums?\b/i);
+  let instrument='', note='';
+  if(/\b(?:score|all[\s-]+sections|director[s]?)\b/i.test(stem)){note='Score / all sections: choose All only if appropriate.';}
+  else if(bass){if(packet&&Number(bass[1])>=1&&Number(bass[1])<=5)instrument='Bass '+Number(bass[1]);else note='Source bass '+bass[1]+': confirm player assignment.';}
+  else if(tenorCount)instrument='Tenors '+tenorCount[1]+' Drums';
+  else if(/\b(?:snare|snares|snare drum)\b/i.test(stem))instrument='Snare';
+  else if(/\b(?:tenor|tenors|quads|quints)\b/i.test(stem))instrument='Tenors';
+  else if(/\b(?:cymbal|cymbals)\b/i.test(stem))instrument='Cymbals';
+  else note='Instrument not recognized; choose manually.';
+  let title=stem.replace(/\b(?:bass(?:\s+drum)?[\s-]*\d+|tenors?[\s-]*[56][\s-]*drums?|snares?|tenors?|cymbals?|score\d*|all[\s-]+sections)\b/gi,' ').replace(/[\s_-]+$/,'').replace(/^\d+[\s_-]+/,'').replace(/\s+/g,' ').trim();
+  if(parent&&!packet&&!/(?:parts|music|scores|warm.?ups|repertoire|drumline)/i.test(parent))title=parent.replace(/^\d+[\s_-]+/,'');
+  if(packet&&/UIC[_ ]Drumline/i.test(file.name))title='Complete Drumline Packet';
+  title=titleCase(title||stem);
+  const category=packet?'Music Packets':/First[_ ]Principles|warm.?ups|flam[_ ]placements/i.test(source)?'Warm-ups':/fight[_ ]song|pep[_ ]band/i.test(source)?'Pep Band':/Dream.?Team.?Funk|The[_ ]Hitcher|Grand[_ ]Train/i.test(source)?'Long Form':/Pep[_ ]Seven|Flim[_ ]Flam|\bWham\b/i.test(source)?'Short Form':val('bulkDefault')||'Repertoire';
+  return {file,title,instrument,category,note,include:false,status:''};
+}
+function renderQueue(){
+  $('bulkRows').replaceChildren();$('bulkCount').textContent=queue.length+' PDFs queued. Check each file you want to publish.';
+  for(const q of queue){
+    const d=document.createElement('div');d.style.cssText='border-top:1px solid #526581;padding:12px 0;overflow-wrap:anywhere';
+    const label=document.createElement('label'), cb=document.createElement('input');cb.type='checkbox';cb.checked=q.include;cb.disabled=q.status==='Uploaded';cb.onchange=()=>q.include=cb.checked;label.append(cb,document.createTextNode(' Include '+(q.file.webkitRelativePath||q.file.name)));d.append(label);
+    for(const [key,name] of [['title','Title'],['instrument','Instrument (exact invitation label; All = everyone)'],['category','Category']]){
+      const l=document.createElement('label'),i=document.createElement('input');l.textContent=name+' ';i.value=q[key];i.maxLength=key==='title'?200:100;i.disabled=q.status==='Uploaded';i.oninput=()=>q[key]=i.value.trim();l.append(i);d.append(l);
+    }
+    const n=document.createElement('small');n.textContent=[q.note,q.status].filter(Boolean).join(' • ');d.append(n);$('bulkRows').append(d);
+  }
+}
+function addFiles(list){
+  if(busy)return;
+  const seen=new Set(queue.map(q=>(q.file.webkitRelativePath||q.file.name)+'|'+q.file.size+'|'+q.file.lastModified));
+  for(const f of list){if(!/\.pdf$/i.test(f.name))continue;const k=(f.webkitRelativePath||f.name)+'|'+f.size+'|'+f.lastModified;if(seen.has(k))continue;seen.add(k);queue.push(infer(f));}
+  $('bulkRights').checked=false;renderQueue();
+}
+$('bulkFiles').onchange=e=>{addFiles(e.target.files);e.target.value='';};
+$('bulkFolder').onchange=e=>{addFiles(e.target.files);e.target.value='';};
+bind('bulkClear',async()=>{queue=[];$('bulkRights').checked=false;$('bulkResult').textContent='';renderQueue();});
+bind('bulkUpload',async()=>{
+  const e=selected(), chosen=queue.filter(q=>q.include&&q.status!=='Uploaded');
+  if(!chosen.length||!$('bulkRights').checked)throw Error('Select reviewed files and confirm distribution rights.');
+  if(chosen.some(q=>!q.title||!q.instrument||!q.category||q.title.length>200||q.instrument.length>100||q.category.length>100||q.file.size>26214400))throw Error('Every selected PDF must have a title, instrument, category and be at most 25 MB.');
+  if(!confirm('Publish '+chosen.length+' parts to the selected ensemble?'))return;
+  const existing=check(await db.from('parts').select('title,instrument').eq('ensemble_id',e));
+  const keys=new Set(existing.map(p=>JSON.stringify([p.title.toLowerCase(),p.instrument.toLowerCase()])));
+  let ok=0,failed=0,skipped=0;
+  const result=[];
+  const controls=[...$('bulkRows').querySelectorAll('input'),$('ensemble'),$('bulkRights'),$('bulkFiles'),$('bulkFolder')];
+  controls.forEach(el=>el.disabled=true);
+  try{
+    for(const q of chosen){
+      const key=JSON.stringify([q.title.toLowerCase(),q.instrument.toLowerCase()]);
+      if(keys.has(key)){q.status='Skipped: same title and instrument already exist';skipped++;result.push(q.file.name+': '+q.status);continue;}
+      let p=null;
+      try{
+        if(new TextDecoder().decode(await q.file.slice(0,5).arrayBuffer())!=='%PDF-')throw Error('Not a PDF');
+        p=check(await db.from('parts').insert({ensemble_id:e,title:q.title,instrument:q.instrument,category:q.category}).select().single());
+        check(await db.storage.from('scotty-music').upload(p.object_path,q.file,{contentType:'application/pdf',upsert:false}));
+        keys.add(key);q.status='Uploaded';q.include=false;ok++;
+      }catch(err){
+        if(p){const removal=await db.storage.from('scotty-music').remove([p.object_path]);if(!removal.error){const cleanup=await db.from('parts').delete().eq('id',p.id);if(cleanup.error)result.push('Cleanup needed for '+p.id);}else result.push('Cleanup needed for '+p.id);}
+        q.status='Failed: '+(err.message||String(err));failed++;
+      }
+      result.push(q.file.name+': '+q.status);$('bulkResult').textContent=result.join('\n');msg('Importing: '+(ok+failed+skipped)+' / '+chosen.length);
+    }
+  }finally{controls.forEach(el=>el.disabled=false);$('bulkRights').checked=false;renderQueue();}
+  await detail();msg('Bulk import finished: '+ok+' uploaded, '+skipped+' skipped, '+failed+' failed.');
+});
+
 run(session);
 </script></html>
