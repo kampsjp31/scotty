@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_beta:
+        description: Publish this build for invited Android testers
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -47,3 +52,31 @@ jobs:
           name: scotty-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
+  publish-beta:
+    needs: android
+    if: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish_beta) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-beta]'))) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: scotty-publish-android-beta
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scotty-debug-apk
+          path: dist
+      - name: Publish raw APK and checksum as a public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          mv app-debug.apk scotty.apk
+          sha256sum scotty.apk > scotty.apk.sha256
+          TAG="android-beta-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" scotty.apk scotty.apk.sha256 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Scotty Android beta ${GITHUB_RUN_NUMBER}" \
+            --notes "Invitation-only development pilot. Debug-signed APK; not a Play Store release. Use test accounts and authorized test music only. Installation and testing instructions: https://beamschoice.com/scotty/download/. Build source: $GITHUB_SHA. Updates may require reinstalling due to debug signing; preserve local PDFs first."
