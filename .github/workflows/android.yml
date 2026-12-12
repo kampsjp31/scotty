@@ -24,6 +24,21 @@ jobs:
           cp "$RUNNER_TEMP/scotty_shell/.metadata" .
           sed -i 's/android:label="scotty"/android:label="Scotty"/' android/app/src/main/AndroidManifest.xml
           sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          assert s.count('</activity>') == 1
+          s = s.replace('</activity>', '''    <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="com.scottyapp.scotty" android:host="login-callback" />
+                      </intent-filter>
+                  </activity>''')
+          p.write_text(s)
+          PY
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --debug
