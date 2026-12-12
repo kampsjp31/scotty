@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scotty | Director</title>
-<style>body{font:16px system-ui;margin:0;background:#101827;color:#e5edf8}main{max-width:900px;margin:auto;padding:30px}h1{margin-bottom:4px}section{background:#1e293b;padding:20px;border-radius:12px;margin:16px 0}input,select,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #526581;margin:5px 0;max-width:100%;box-sizing:border-box}input,select{background:#101827;color:white}button{background:#91b5ff;color:#14223b;cursor:pointer}label{display:block}code{overflow-wrap:anywhere}small{color:#a9bbd3}#msg{white-space:pre-wrap;overflow-wrap:anywhere} [hidden]{display:none!important}</style>
+<style>body{font:16px system-ui;margin:0;background:#101827;color:#e5edf8}main{max-width:900px;margin:auto;padding:30px}h1{margin-bottom:4px}section{background:#1e293b;padding:20px;border-radius:12px;margin:16px 0}input,select,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #526581;margin:5px 0;max-width:100%;box-sizing:border-box}input,select{background:#101827;color:white}button{background:#91b5ff;color:#14223b;cursor:pointer}label{display:block}code{overflow-wrap:anywhere}small{color:#a9bbd3}#msg{white-space:pre-wrap;overflow-wrap:anywhere} .navtabs{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}.navtabs button{flex:1;min-width:100px;background:#263750;color:#dbe8ff}.navtabs button[aria-selected=true]{background:#91b5ff;color:#14223b}.library-row{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid #526581}.library-row:last-child{border-bottom:0}.library-info{flex:1;min-width:0;overflow-wrap:anywhere}.library-info strong{display:block}.song-menu{position:relative}.song-menu summary{cursor:pointer;font-size:24px;list-style:none;padding:5px 12px;border:1px solid #526581;border-radius:8px}.song-menu summary::-webkit-details-marker{display:none}.song-actions{position:absolute;right:0;top:100%;z-index:3;min-width:210px;background:#101827;border:1px solid #526581;border-radius:10px;padding:8px;box-shadow:0 8px 20px #0006}.song-actions button{display:block;width:100%;text-align:left;background:transparent;color:#e5edf8;border:0}.song-actions button:hover{background:#263750}.song-actions .danger{color:#ffb0b0}.lib-editor{border:1px solid #526581;padding:16px;border-radius:10px;margin:16px 0;background:#142034}.lib-editor input:not([type=checkbox]){width:100%}.lib-part{padding:10px 0;border-bottom:1px solid #526581}.lib-part button{margin-right:6px}.lib-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} [hidden]{display:none!important}</style>
 <main><h1>Scotty</h1><p><a href="download/" style="color:#b2cbff">Download Android app &amp; tester instructions</a></p><small>Director dashboard · development pilot · test accounts and original music only</small><p id="msg" role="status"></p>
 <section id="login"><button id="googleSignin">Continue with Google</button><p>Recommended: use your own Google account. No Scotty confirmation email is needed. Google sign-in requires the provider to be enabled in Supabase.</p><details><summary>Alternative: email sign-in</summary><label>Email <input id="email" type="email" autocomplete="email"></label><button id="signin">Email me a sign-in link</button><p>Use an authorized test address. Copy the email sign-in link and open it in this same browser tab. The test email service has a low sending limit.</p></details><p><small>Your session survives refreshes in this tab. Sign out when finished, especially on a shared computer.</small></p></section>
 <div id="workspace" hidden><p id="who"></p><button id="logout">Sign out</button>
 <section><h2>Ensembles</h2><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button><br><label>Manage <select id="ensemble"></select></label><button id="refresh">Refresh</button></section>
-<section id="liveSection" style="border:2px solid #526581"><h2>Scotty Live — Performance</h2>
+<nav class="navtabs" aria-label="Director views"><button id="tabLive" aria-selected="true">Performance</button><button id="tabLibrary" aria-selected="false">Library</button><button id="tabPlayers" aria-selected="false">Players</button><button id="tabUpload" aria-selected="false">Upload</button></nav><section id="liveSection" style="border:2px solid #526581"><h2>Scotty Live — Performance</h2>
 <p>Students open their ensemble and tap Follow live performance. Call any piece to send its matching part to every following device. Students turn their own pages.</p>
 <p id="liveStatus" role="status" aria-live="polite">Choose an ensemble.</p>
 <button id="liveStart">Start / wait for piece</button> <button id="liveStop">End performance</button>
@@ -12,8 +12,10 @@
 <div id="liveSongs"></div>
 <div id="livePreviewArea" hidden><h3>Director's music</h3><label>View <select id="livePreviewPart"></select></label> <button id="livePreviewButton">Load PDF</button>
 <p id="livePreviewStatus" role="status"></p><a id="livePdfLink" target="_blank" rel="noopener" hidden style="color:#91b5ff">Open PDF in another tab</a>
-<iframe id="livePdf" title="Director PDF preview" style="width:100%;height:70vh;border:0;background:white" hidden></iframe></div></section><section><h2>Invite a player</h2><p>Create a single-use invitation code for one player (expires in seven days). This does not send an email. Copy the code and send it to the player. They must open Scotty on Android, sign in with their own test account, then paste the code under Ensembles → Join ensemble. The director account cannot redeem its own ensemble invitations. Match the instrument name to the uploaded parts.</p><input id="inviteInstrument" placeholder="e.g. Bass 3" maxlength="100"> <button id="makeInvite">Generate invite</button><p id="inviteStatus" role="status" aria-live="polite"></p><div id="invites"></div><h3>Members</h3><div id="members"></div></section>
-<section><h2>Upload music</h2><label>Attach to existing song <select id="singleSong"><option value="">New song / suggested title</option></select></label><label>Title <input id="title" maxlength="200" list="titleChoices"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100" list="instrumentChoices"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><h3>Parts</h3><div id="parts"></div></section><section><h2>Smart bulk import</h2><p>Select individual PDFs or a downloaded Google Drive folder. Scotty suggests titles, sections and instruments from filenames and folders. Review every assignment before publishing. Scores are director-only by default. Attach differently named files to the same song using the song selector. Review ambiguous labels and source bass numbers.</p>
+<iframe id="livePdf" title="Director PDF preview" style="width:100%;height:70vh;border:0;background:white" hidden></iframe></div></section><section id="librarySection" hidden><div class="lib-heading"><h2>Music library</h2><button id="libraryUpload">Import music</button></div>
+<p id="libraryCount"></p><label>Search songs <input id="librarySearch" type="search" placeholder="Title, category or instrument"></label><label>Category <select id="libraryCategory"><option value="">All categories</option></select></label>
+<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><h2>Invite a player</h2><p>Create a single-use invitation code for one player (expires in seven days). This does not send an email. Copy the code and send it to the player. They must open Scotty on Android, sign in with their own test account, then paste the code under Ensembles → Join ensemble. The director account cannot redeem its own ensemble invitations. Match the instrument name to the uploaded parts.</p><input id="inviteInstrument" placeholder="e.g. Bass 3" maxlength="100"> <button id="makeInvite">Generate invite</button><p id="inviteStatus" role="status" aria-live="polite"></p><div id="invites"></div><h3>Members</h3><div id="members"></div></section>
+<section id="uploadSection" hidden><h2>Upload music</h2><label>Attach to existing song <select id="singleSong"><option value="">New song / suggested title</option></select></label><label>Title <input id="title" maxlength="200" list="titleChoices"></label><label>Instrument (All = everyone) <input id="instrument" maxlength="100" list="instrumentChoices"></label><label>Category <input id="category" value="Repertoire" maxlength="100"></label><label>PDF (25 MB maximum) <input id="pdf" type="file" accept="application/pdf,.pdf"></label><label><input id="authorized" type="checkbox"> I have permission to distribute this music digitally.</label><button id="upload">Upload part</button><div id="parts" hidden></div></section><section id="bulkSection" hidden><h2>Smart bulk import</h2><p>Select individual PDFs or a downloaded Google Drive folder. Scotty suggests titles, sections and instruments from filenames and folders. Review every assignment before publishing. Scores are director-only by default. Attach differently named files to the same song using the song selector. Review ambiguous labels and source bass numbers.</p>
 <label>Choose PDFs <input id="bulkFiles" type="file" multiple accept=".pdf,application/pdf"></label>
 <label>Choose folder (including subfolders) <input id="bulkFolder" type="file" webkitdirectory multiple></label>
 <label>Default category <input id="bulkDefault" value="Repertoire" maxlength="100"></label>
@@ -116,7 +118,7 @@ $('livePreviewPart').onchange=()=>run(previewLive);
 $('liveSearch').oninput=renderLiveSongs;
 window.addEventListener('pagehide',()=>{if(previewUrl)URL.revokeObjectURL(previewUrl);});
 
-async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();songChoices=[];renderSongChoices();return;}
+async function detail(){for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
 for(const i of check(await db.from('invites').select('*').eq('ensemble_id',e).order('expires_at',{ascending:false}))){
   const d=document.createElement('div');d.style.cssText='border-top:1px solid #526581;padding:12px 0';
   const expired=new Date(i.expires_at)<=new Date();
@@ -127,16 +129,16 @@ for(const i of check(await db.from('invites').select('*').eq('ensemble_id',e).or
   const revoke=document.createElement('button');revoke.textContent='Revoke';revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this invitation?'))return;check(await db.from('invites').delete().eq('code',i.code));await detail();$('inviteStatus').textContent='Invitation revoked.';});d.append(revoke);$('invites').append(d);
 }
 const members=check(await db.from('memberships').select('*').eq('ensemble_id',e));for(const m of members)row($('members'),m.instrument+' • '+m.user_id,'Remove',async()=>{check(await db.from('memberships').delete().eq('ensemble_id',e).eq('user_id',m.user_id));await detail()});
-const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));for(const p of catalog)row($('parts'),p.title+' — '+p.instrument,'Delete',async()=>{if(!confirm('Delete this part?'))return;check(await db.storage.from('scotty-music').remove([p.object_path]));check(await db.from('parts').delete().eq('id',p.id));await detail()});
-await loadLive(e,catalog,members);await refreshSongChoices(e);
+const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));
+await loadLive(e,catalog,members);await refreshSongChoices(e);renderLibrary();
 }
 async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren();for(const e of check(await db.from('ensembles').select('id,name').eq('owner_id',user.id).order('name'))){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;$('ensemble').append(o)}if([...$('ensemble').options].some(o=>o.value===old))$('ensemble').value=old;await detail()}
 async function session(){const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=!user;$('who').textContent=user?.email||'';if(user)await refresh()}
 bind('googleSignin',async()=>{if(location.protocol!=='https:')throw Error('Open the secure HTTPS version of Scotty first.');check(await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname,queryParams:{prompt:'select_account'}}}));});
 bind('signin',async()=>{if(!$('email').checkValidity()||!val('email'))throw Error('Enter a valid email address.');check(await db.auth.signInWithOtp({email:val('email'),options:{emailRedirectTo:location.origin+location.pathname}}));msg('Check your email for the sign-in link. If it does not arrive, contact the test project administrator.')});
-bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;clearLive();songChoices=[];renderSongChoices();$('inviteStatus').textContent='';queue=[];queueEnsemble='';$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
+bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;clearLive();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();showView('live');$('inviteStatus').textContent='';queue=[];queueEnsemble='';$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
 bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');check(await db.from('ensembles').insert({name:val('ensembleName')}));$('ensembleName').value='';await refresh()});
-bind('refresh',refresh);$('ensemble').onchange=()=>run(async()=>{$('inviteStatus').textContent='';await detail()});
+bind('refresh',refresh);$('ensemble').onchange=()=>run(async()=>{closeLibraryEditor();$('inviteStatus').textContent='';await detail()});
 bind('makeInvite',async()=>{const e=selected();$('inviteStatus').textContent='';if(!val('inviteInstrument'))throw Error('Enter an instrument.');check(await db.from('invites').insert({ensemble_id:e,instrument:val('inviteInstrument')}));$('inviteInstrument').value='';await detail();$('inviteStatus').textContent='Invitation created. Copy or share the new code below.';});
 
 async function transferPdf(path,file){
@@ -284,6 +286,139 @@ bind('bulkUpload',async()=>{
   }finally{controls.forEach(el=>el.disabled=false);$('bulkRights').checked=false;renderQueue();}
   await detail();msg('Bulk import '+(stopped?'paused':'finished')+': '+ok+' uploaded, '+skipped+' skipped, '+failed+' failed.'+(stopped?' Remaining files are still queued.':''));
 });
+
+
+let libraryEditorSong=null;
+function showView(view){
+ for(const [name,ids] of Object.entries({live:['liveSection'],library:['librarySection'],players:['playersSection'],upload:['uploadSection','bulkSection']})){
+  for(const id of ids)$(id).hidden=view!==name;
+  $('tab'+name[0].toUpperCase()+name.slice(1)).setAttribute('aria-selected',String(view===name));
+ }
+ if(view==='library')renderLibrary();
+}
+for(const view of ['live','library','players','upload'])$('tab'+view[0].toUpperCase()+view.slice(1)).onclick=()=>{if(!busy)showView(view);};
+$('libraryUpload').onclick=()=>showView('upload');
+$('librarySearch').oninput=renderLibrary;
+$('libraryCategory').onchange=renderLibrary;
+function libEl(tag,text='',cls=''){const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;}
+function libButton(text,fn,cls=''){const b=libEl('button',text,cls);b.type='button';b.onclick=fn;return b;}
+function libInput(root,label,value,max,options={}){
+ const l=libEl('label',label+' '),i=document.createElement('input');i.value=value;i.maxLength=max;if(options.list)i.setAttribute('list',options.list);l.append(i);root.append(l);return i;
+}
+function closeLibraryEditor(){
+ libraryEditorSong=null;$('libraryEditor').replaceChildren();$('libraryEditor').hidden=true;
+}
+function openLibraryEditor(song,heading){
+ closeLibraryEditor();libraryEditorSong=song.id;const root=$('libraryEditor');root.hidden=false;
+ const head=libEl('div','','lib-heading');head.append(libEl('h3',heading),libButton('Close',closeLibraryEditor));root.append(head);
+ root.scrollIntoView({block:'nearest',behavior:'smooth'});return root;
+}
+function renderLibrary(){
+ const root=$('librarySongs');root.replaceChildren();
+ const category=$('libraryCategory'),old=category.value;category.replaceChildren();
+ for(const c of ['',...new Set(songChoices.map(x=>x.category))]){const o=libEl('option',c||'All categories');o.value=c;category.append(o);}
+ if([...category.options].some(o=>o.value===old))category.value=old;
+ const filter=val('librarySearch').toLowerCase(),cat=category.value;
+ const songs=songChoices.filter(song=>{
+  const parts=liveCatalog.filter(p=>p.song_id===song.id);
+  return (!cat||song.category===cat)&&[song.title,song.category,...parts.map(p=>p.instrument)].join(' ').toLowerCase().includes(filter);
+ });
+ $('libraryCount').textContent=songChoices.length+' songs · '+liveCatalog.length+' PDFs'+(songs.length!==songChoices.length?' · '+songs.length+' shown':'');
+ for(const song of songs){
+  const parts=liveCatalog.filter(p=>p.song_id===song.id);
+  const row=libEl('div','','library-row'),info=libEl('div','','library-info');
+  info.append(libEl('strong',song.title),libEl('small',song.category+' · '+parts.length+' PDF'+(parts.length===1?'':'s')+(parts.some(p=>p.instrument==='Score')?' · Score':'')));
+  row.append(info,libButton('Parts',()=>editLibraryParts(song)));
+  const menu=libEl('details','','song-menu'),summary=libEl('summary','⋮');summary.setAttribute('aria-label','Actions for '+song.title);menu.append(summary);
+  menu.addEventListener('toggle',()=>{if(menu.open)for(const other of root.querySelectorAll('details[open]'))if(other!==menu)other.open=false;});
+  const actions=libEl('div','','song-actions');
+  for(const [label,action] of [['Edit song details',()=>editLibrarySong(song)],['Edit parts',()=>editLibraryParts(song)],['Add a part',()=>addLibraryPart(song)],['Remove song',()=>run(()=>removeLibrarySong(song))]]){
+    actions.append(libButton(label,()=>{menu.open=false;if(!busy)action();},label==='Remove song'?'danger':''));
+  }
+  menu.append(actions);row.append(menu);root.append(row);
+ }
+ if(!songs.length)root.append(libEl('p',songChoices.length?'No matching songs.':'No songs yet. Import PDFs to start your library.'));
+}
+async function guardLibrarySong(song){
+ const e=selected();
+ if(!songChoices.some(x=>x.id===song.id)||liveEnsemble!==e)throw Error('Refresh the selected ensemble before editing.');
+ const current=check(await db.from('performance_state').select('active,song_id').eq('ensemble_id',e).maybeSingle());
+ if(current?.active&&current.song_id===song.id)throw Error('This song is currently live. Call another piece or end the performance before editing or removing it.');
+ return e;
+}
+function editLibrarySong(song){
+ const root=openLibraryEditor(song,'Edit song details');
+ const title=libInput(root,'Title',song.title,200),category=libInput(root,'Category',song.category,100);
+ root.append(libEl('p','All linked PDFs retain their song ID. The title and category update across every part.'));
+ root.append(libButton('Save changes',()=>run(async()=>{
+  const e=await guardLibrarySong(song);const t=title.value.trim(),c=category.value.trim();if(!t||!c)throw Error('Enter a title and category.');
+  check(await db.from('songs').update({title:t,category:c}).eq('ensemble_id',e).eq('id',song.id).select('id').single());
+  closeLibraryEditor();await detail();msg('Song details updated.');
+ })));
+}
+function editLibraryParts(song){
+ const root=openLibraryEditor(song,'Parts · '+song.title);
+ root.append(libEl('p','Edit instrument labels to match invitations. Score = director only; All = shared with every player.'));
+ root.append(libButton('Add a part',()=>addLibraryPart(song)));
+ const parts=liveCatalog.filter(p=>p.song_id===song.id).sort((a,b)=>a.instrument.localeCompare(b.instrument));
+ for(const p of parts){
+  const panel=libEl('div','','lib-part');panel.append(libEl('strong',p.instrument));if(p.source_filename)panel.append(libEl('p',p.source_filename));
+  const input=libInput(panel,'Instrument',p.instrument,100,{list:'instrumentChoices'});
+  panel.append(libButton('Save assignment',()=>run(async()=>{
+   const e=await guardLibrarySong(song);const instrument=input.value.trim();if(!instrument)throw Error('Enter an instrument.');
+   if(liveCatalog.some(x=>x.song_id===song.id&&x.id!==p.id&&x.instrument.toLowerCase()===instrument.toLowerCase()))throw Error('This song already has that instrument.');
+   if(instrument==='All'&&p.instrument!=='All'&&!confirm('Share this PDF with every ensemble member?'))return;
+   check(await db.from('parts').update({instrument}).eq('ensemble_id',e).eq('id',p.id).select('id').single());
+   await detail();editLibraryParts(songChoices.find(x=>x.id===song.id));msg('Part assignment updated.');
+  })));
+  panel.append(libButton('View PDF',()=>run(async()=>{
+   const blob=check(await db.storage.from('scotty-music').download(p.object_path));
+   const url=URL.createObjectURL(new Blob([blob],{type:'application/pdf'}));
+   const a=libEl('a','Open PDF');a.href=url;a.target='_blank';a.rel='noopener';panel.append(a);
+   setTimeout(()=>{URL.revokeObjectURL(url);a.remove();},120000);
+  })));
+  panel.append(libButton('Remove part',()=>run(async()=>{
+   const e=await guardLibrarySong(song);if(!confirm('Permanently remove '+p.instrument+' from '+song.title+'?'))return;
+   await removeLibraryPart(e,p);await detail();editLibraryParts(songChoices.find(x=>x.id===song.id));msg('Part removed.');
+  }),'danger'));
+  root.append(panel);
+ }
+ if(!parts.length)root.append(libEl('p','No parts uploaded yet.'));
+}
+async function removeLibraryPart(e,p){
+ check(await db.storage.from('scotty-music').remove([p.object_path]));
+ check(await db.from('parts').delete().eq('ensemble_id',e).eq('id',p.id).select('id').single());
+}
+async function removeLibrarySong(song){
+ const e=await guardLibrarySong(song);
+ const parts=check(await db.from('parts').select('id,object_path').eq('ensemble_id',e).eq('song_id',song.id));
+ if(!confirm('Permanently remove "'+song.title+'" and all '+parts.length+' PDFs from this ensemble? This cannot be undone.'))return;
+ try{
+  for(const p of parts)await removeLibraryPart(e,p);
+  check(await db.from('songs').delete().eq('ensemble_id',e).eq('id',song.id).select('id').single());
+ }catch(err){closeLibraryEditor();await detail();throw Error('Removal stopped; some parts may have been removed. Review the remaining library before retrying. '+(err.message||String(err)));}
+ closeLibraryEditor();await detail();msg('Song removed from the library.');
+}
+function addLibraryPart(song){
+ const root=openLibraryEditor(song,'Add part · '+song.title);
+ const instrument=libInput(root,'Instrument','',100,{list:'instrumentChoices'});
+ const label=libEl('label','PDF (25 MB maximum) '),file=document.createElement('input');file.type='file';file.accept='application/pdf,.pdf';label.append(file);root.append(label);
+ file.onchange=()=>{if(file.files[0]){const q=infer(file.files[0]);instrument.value=q.instrument||'';}};
+ const rightsLabel=libEl('label'),rights=document.createElement('input');rights.type='checkbox';rightsLabel.append(rights,document.createTextNode(' I have permission to distribute this PDF digitally.'));root.append(rightsLabel);
+ root.append(libButton('Upload part',()=>run(async()=>{
+  const e=await guardLibrarySong(song),f=file.files[0],i=instrument.value.trim();
+  if(!f||!i||!rights.checked||!f.name.toLowerCase().endsWith('.pdf')||f.size>26214400)throw Error('Choose an authorized PDF under 25 MB and enter its instrument.');
+  if(new TextDecoder().decode(await f.slice(0,5).arrayBuffer())!=='%PDF-')throw Error('Not a PDF.');
+  if(liveCatalog.some(p=>p.song_id===song.id&&p.instrument.toLowerCase()===i.toLowerCase()))throw Error('This song already has that instrument.');
+  const p=check(await db.from('parts').insert({ensemble_id:e,song_id:song.id,title:song.title,category:song.category,instrument:i,source_filename:f.name.slice(0,500)}).select().single());
+  try{await transferPdf(p.object_path,f);}catch(err){
+   const removal=await db.storage.from('scotty-music').remove([p.object_path]);
+   if(!removal.error){const cleanup=await db.from('parts').delete().eq('id',p.id);if(cleanup.error)throw Error(err.message+'; cleanup needed.');}
+   else throw Error(err.message+'; cleanup needed.');throw err;
+  }
+  await detail();editLibraryParts(songChoices.find(x=>x.id===song.id));msg('Part added to '+song.title+'.');
+ })));
+}
 
 run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
 </script></html>
