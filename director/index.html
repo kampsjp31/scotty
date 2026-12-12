@@ -109,7 +109,7 @@ async function previewLive(){
 async function writeLive(active,g=null){
   const e=selected();
   if(!canCall())throw Error('Only directors can call pieces.');if(liveEnsemble!==e)throw Error('Refresh the selected ensemble before calling a piece.');
-  const state=check(await db.from('performance_state').upsert({ensemble_id:e,active,song_id:g?.song_id??null,title:g?.title??null,category:g?.category??null,performance_name:val('performanceName')||'Performance',next_song_id:null},{onConflict:'ensemble_id'}).select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title').single());
+  const fresh=check(await db.from('performance_state').select('sync_version').eq('ensemble_id',e).maybeSingle());const command=crypto.randomUUID();const state=check(await db.rpc('publish_scotty_state',{p_ensemble:e,p_active:active,p_song:g?.song_id??null,p_next:null,p_name:val('performanceName')||'Performance',p_command:command,p_version:Math.max(Date.now(),Number(fresh?.sync_version||0)+1)}));if(state.command_id!==command)throw Error('Another director changed the performance. Refresh and try again.');
   resetPreview();liveState=state;renderLiveState();
 }
 async function callLive(g){
@@ -118,7 +118,7 @@ async function callLive(g){
   await previewLive();
 }
 async function queueLive(g){
- if(!canCall())throw Error('Only directors can queue pieces.');if(!liveState?.active)throw Error('Start a named performance first.');
+ if(!canCall())throw Error('Only directors can queue pieces.');if(!liveState?.active)throw Error('Start a named performance first.');if((g?.song_id??null)===(liveState?.next_song_id??null))return;
  liveState=check(await db.from('performance_state').update({next_song_id:g?.song_id??null}).eq('ensemble_id',selected()).select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title').single());renderLiveState();
 }
 bind('launchNext',async()=>{const fresh=check(await db.from('performance_state').select('*').eq('ensemble_id',selected()).single());if(!fresh.active||!fresh.next_song_id)throw Error('Queue a tune first.');const p=liveCatalog.find(p=>p.song_id===fresh.next_song_id);if(!p)throw Error('Refresh repertoire first.');await callLive(p);});
