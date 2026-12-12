@@ -56,7 +56,7 @@ class _CloudScreenState extends State<CloudScreen> {
     final e=await db.from('ensembles').select('id,name,owner_id').order('name');
     if(db.auth.currentUser?.id==id)await bindOfflineAccount(id);
     final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
-    final m=await db.from('memberships').select('ensemble_id,instrument,instruments').eq('user_id',id);
+    final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type').eq('user_id',id);
     final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);
     if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);});
     // Refresh downloaded repertoire on sign-in or explicit refresh; existing PDFs are reused.
@@ -135,6 +135,14 @@ class _CloudScreenState extends State<CloudScreen> {
     await load();
     if(mounted)setState(()=>status='Ensemble joined.');
   });
+  Future<void> sectionReadiness(Map<String,dynamic> e) async{
+    final id=db.auth.currentUser?.id;if(id==null)return;
+    try{final rows=await db.from('player_readiness').select('downloaded_count,expires_at,following,last_seen').eq('ensemble_id',e['id']);
+    if(!mounted||db.auth.currentUser?.id!=id)return;
+    final ready=rows.where((r)=>(r['downloaded_count'] as num? ?? 0)>0&&(DateTime.tryParse(r['expires_at'] as String? ?? '')?.isAfter(DateTime.now())??false)).length;
+    final following=rows.where((r)=>r['following']==true&&(DateTime.tryParse(r['last_seen'] as String? ?? '')?.isAfter(DateTime.now().subtract(const Duration(seconds:40)))??false)).length;
+    await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Section readiness'),content:Text('$ready players report current downloads. $following following online recently. Only reported readiness is counted; offline-only players may not be visible.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));}catch(e){if(mounted)setState(()=>status=e.toString());}
+  }
   Future<void> follow(Map<String,dynamic> e) async{
     final id=db.auth.currentUser?.id;
     if(id==null)return;
@@ -177,7 +185,8 @@ class _CloudScreenState extends State<CloudScreen> {
           Text(e['name'] as String,style:Theme.of(context).textTheme.titleLarge),
           OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,e['id'] as String,(s){if(mounted)setState(()=>status=s);})),icon:const Icon(Icons.download),label:const Text('Prepare offline music')),
           for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))...[
-            Text('Director assignments: '+(m['instruments'] as List).join(', ')),
+            Text('${m['member_type']} · Assigned: '+(m['instruments'] as List).join(', ')),
+            if(m['member_type']=='section leader')OutlinedButton(onPressed:busy?null:()=>sectionReadiness(e),child:const Text('Section readiness')),
             if(defaultChoices(m).isNotEmpty) DropdownButtonFormField<String>(
               key:ValueKey("${e['id']}-${defaultPart(m)}-${defaultChoices(m).join('|')}"),
               initialValue:defaultPart(m),isExpanded:true,
