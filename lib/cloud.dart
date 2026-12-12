@@ -1,9 +1,7 @@
-import 'performance_display.dart';
 import 'dart:async';
 import 'live_performance.dart';
 import 'offline.dart';
 import 'package:flutter/material.dart';
-import 'package:pdfrx/pdfrx.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const scottyUrl='https://juxbjkgyitqimwqswbxj.supabase.co';
@@ -137,14 +135,15 @@ class _CloudScreenState extends State<CloudScreen> {
     await load();
     if(mounted)setState(()=>status='Ensemble joined.');
   });
-  Future<void> open(Map<String,dynamic> p)=>run(()async{
-    final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String);
-    if(!mounted)return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(
-      appBar:AppBar(title:Text(p['title'] as String)),
-      body:PdfViewer.data(bytes,sourceName:p['id'] as String,params:musicViewerParams),
-    )));
-  });
+  Future<void> follow(Map<String,dynamic> e) async{
+    final id=db.auth.currentUser?.id;
+    if(id==null)return;
+    final packs=await readOfflinePacks(signedInUser:id);
+    if(!mounted||db.auth.currentUser?.id!=id)return;
+    final pack=packs.where((p)=>p.ensembleId==e['id']&&!p.director).firstOrNull;
+    if(pack==null){await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String)));return;}
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineLive(pack:pack)));
+  }
   @override
   Widget build(BuildContext context){
     if(!scottyCloudReady)return const Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Cloud initialization unavailable. Your local music still works. Reopen Scotty to retry.')));
@@ -189,7 +188,7 @@ class _CloudScreenState extends State<CloudScreen> {
             const Text('Choose your usual part. You can switch to another authorized part during a live song.'),
           ],
           if(memberships.any((m)=>m['ensemble_id']==e['id']))
-            FilledButton.icon(onPressed:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String))),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
+            FilledButton.icon(onPressed:busy?null:()=>follow(e),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
 
         ],
       ],
