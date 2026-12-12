@@ -228,15 +228,27 @@ class _OfflineScreenState extends State<OfflineScreen>{
   ])),
  ]));
 }
-class OfflineMusic extends StatelessWidget{
+class OfflineMusic extends StatefulWidget{
  final OfflinePack pack;
- const OfflineMusic({required this.pack});
- @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(children:[
-  for(final p in pack.parts)ListTile(title:Text(p['title'] as String),subtitle:Text(p['instrument'] as String),onTap:(){
-   if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
-   Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.file(pack.file(p['id'] as String).path,params:musicViewerParams))));
-  }),
- ]));
+ final String? initialPartId;
+ const OfflineMusic({super.key,required this.pack,this.initialPartId});
+ @override State<OfflineMusic> createState()=>_OfflineMusicState();
+}
+class _OfflineMusicState extends State<OfflineMusic>{
+ String query='';
+ OfflinePack get pack=>widget.pack;
+ void open(Map<String,dynamic> p){
+  if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
+  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.file(pack.file(p['id'] as String).path,params:musicViewerParams))));
+ }
+ @override Widget build(BuildContext context){
+  final initial=pack.parts.where((p)=>p['id']==widget.initialPartId).firstOrNull;
+  if(initial!=null&&pack.valid)return Scaffold(appBar:AppBar(title:Text('${initial['title']} · ${initial['instrument']}')),body:PdfViewer.file(pack.file(initial['id'] as String).path,params:musicViewerParams));
+  return Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(padding:const EdgeInsets.all(12),children:[
+   TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Find downloaded music')),
+   for(final p in pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String)))ListTile(title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>open(p)),
+  ]));
+ }
 }
 class _OfflineLive extends StatefulWidget{
  final OfflinePack pack;
