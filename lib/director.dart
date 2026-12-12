@@ -1,3 +1,4 @@
+import 'performance_display.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -19,11 +20,11 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Map<String,dynamic>? performance;
  String? ensemble;
  String message='',query='';
- bool busy=false;
+ bool busy=false,approved=false;
  int tab=0;
  @override void initState(){
   super.initState();
-  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){setState((){ensembles=[];songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
+  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){setState((){ensembles=[];songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;approved=false;});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
   unawaited(run(load));
  }
  @override void dispose(){auth?.cancel();super.dispose();}
@@ -38,6 +39,10 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Future<void> load() async{
   final uid=db.auth.currentUser?.id;
   if(uid==null){status('Sign in from Ensembles first.');return;}
+  final role=await db.from('director_roles').select('role').eq('user_id',uid).maybeSingle();
+  if(!mounted||db.auth.currentUser?.id!=uid)return;
+  setState(()=>approved=role!=null);
+  if(role==null){status('Director access requires administrator approval.');return;}
   final rows=await db.from('ensembles').select('id,name').eq('owner_id',uid).order('name');
   if(!mounted||db.auth.currentUser?.id!=uid)return;
   setState((){ensembles=List<Map<String,dynamic>>.from(rows);if(!ensembles.any((e)=>e['id']==ensemble))ensemble=ensembles.isEmpty?null:ensembles.first['id'] as String;});
@@ -80,7 +85,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Future<void> viewPart(Map<String,dynamic> p) async{
   final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String);
   if(!mounted)return;
-  await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.data(bytes,sourceName:p['id'] as String))));
+  await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.data(bytes,sourceName:p['id'] as String,params:musicViewerParams))));
  }
  Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false}) async{
   await db.from('performance_state').upsert({'ensemble_id':selected,'active':active,'song_id':song?['id'],'title':song?['title'],'category':song?['category']},onConflict:'ensemble_id');
@@ -162,12 +167,12 @@ class _DirectorScreenState extends State<DirectorScreen>{
  }
  @override Widget build(BuildContext context){
   final filtered=songs.where((s)=>('${s['title']} ${s['category']}').toLowerCase().contains(query.toLowerCase()));
-  return Scaffold(appBar:AppBar(title:const Text('Director portal'),actions:[IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+  return PerformanceAwake(enabled:approved&&tab==0&&performance?['active']==true,child:Scaffold(appBar:AppBar(title:const Text('Director portal'),actions:[IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
    if(busy)const LinearProgressIndicator(),
    if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(message)),
    const Text('Online director tools · Changes sync with the director website.'),
    if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
-   if(db.auth.currentUser!=null)...[
+   if(db.auth.currentUser!=null&&approved)...[
     DropdownButton<String>(isExpanded:true,value:ensemble,items:ensembles.map((e)=>DropdownMenuItem(value:e['id'] as String,child:Text(e['name'] as String))).toList(),hint:const Text('Choose ensemble'),onChanged:busy?null:(v){setState(()=>ensemble=v);unawaited(run(detail));}),
     OutlinedButton(onPressed:busy?null:()=>run(create),child:const Text('Create ensemble')),
     if(ensemble!=null)...[
@@ -193,6 +198,6 @@ class _DirectorScreenState extends State<DirectorScreen>{
     ],
     OutlinedButton(onPressed:busy?null:()=>run(openWebsite),child:const Text('Full dashboard · CSV and smart bulk import')),
    ],
-  ]));
+  ])));
  }
 }
