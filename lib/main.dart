@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:async';
+import 'performance_display.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'cloud.dart';
 import 'director.dart';
@@ -53,7 +55,20 @@ class LibraryScreen extends StatefulWidget {
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
-class _LibraryScreenState extends State<LibraryScreen> {
+class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserver {
+  StreamSubscription<AuthState>? roleSubscription;
+  bool directorAllowed=false;
+  int roleEpoch=0;
+  Future<void> refreshRole() async {
+    final token=++roleEpoch;
+    if(!scottyCloudReady)return;
+    final db=Supabase.instance.client,uid=db.auth.currentUser?.id;
+    if(mounted)setState(()=>directorAllowed=false);
+    if(uid==null)return;
+    try{final row=await db.from('director_roles').select('role').eq('user_id',uid).maybeSingle();if(mounted&&token==roleEpoch&&db.auth.currentUser?.id==uid)setState(()=>directorAllowed=row!=null);}catch(_){}
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed)unawaited(refreshRole());}
+  @override void dispose(){roleSubscription?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
   final List<Piece> imported = [];
   final List<String> setIds = [];
   Directory? root;
@@ -64,7 +79,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Piece> get all => [...demos,...imported];
   List<Piece> get setPieces => [for(final id in setIds) ...all.where((p)=>p.id==id)];
   @override
-  void initState() { super.initState(); load(); }
+  void initState() { super.initState(); load(); WidgetsBinding.instance.addObserver(this); if(scottyCloudReady){roleSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((_)=>unawaited(refreshRole()),onError:(Object _){});unawaited(refreshRole());} }
   Future<void> load() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
@@ -161,7 +176,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     : ReorderableListView.builder(padding:const EdgeInsets.all(16),header:const Padding(padding:EdgeInsets.only(bottom:16),child:Text('Rehearsal set • Drag to reorder')),itemCount:setPieces.length,onReorder:move,itemBuilder:(context,i)=>pieceTile(setPieces[i],key:ValueKey(setPieces[i].id)));
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:scottyCloudReady?Supabase.instance.client.auth.currentUser?.id:null))),icon:const Icon(Icons.wifi_off)),if(scottyCloudReady)IconButton(tooltip:'Director portal',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const DirectorScreen())),icon:const Icon(Icons.admin_panel_settings_outlined)),if(tab==0)IconButton(tooltip:'Import PDFs',onPressed:busy||root==null?null:importPdfs,icon:const Icon(Icons.upload_file))]),
+    appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:scottyCloudReady?Supabase.instance.client.auth.currentUser?.id:null))),icon:const Icon(Icons.wifi_off)),if(directorAllowed)IconButton(tooltip:'Director portal',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const DirectorScreen())),icon:const Icon(Icons.admin_panel_settings_outlined)),if(tab==0)IconButton(tooltip:'Import PDFs',onPressed:busy||root==null?null:importPdfs,icon:const Icon(Icons.upload_file))]),
     body:Column(children:[
       if(busy) const LinearProgressIndicator(),
       if(error!=null) Padding(padding:const EdgeInsets.all(12),child:Text(error!)),
@@ -193,7 +208,7 @@ class Reader extends StatelessWidget {
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(piece.title),bottom:PreferredSize(preferredSize:const Size.fromHeight(24),child:Padding(padding:const EdgeInsets.only(bottom:8),child:Text(piece.part)))),
-    body:PdfViewer.data(bytes,sourceName:piece.id),
+    body:PdfViewer.data(bytes,sourceName:piece.id,params:musicViewerParams),
   );
 }
 
