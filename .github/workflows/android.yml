@@ -42,10 +42,50 @@ jobs:
                           <data android:scheme="com.scottyapp.scotty" android:host="login-callback" />
                       </intent-filter>
                   </activity>''')
+          s = s.replace('<application', '<application android:allowBackup="false"', 1)
+          s = s.replace('<application', '<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />\n    <application', 1)
           p.write_text(s)
           PY
+          cat > android/app/src/main/kotlin/com/scottyapp/scotty/MainActivity.kt <<'KOTLIN'
+          package com.scottyapp.scotty
+
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity: FlutterActivity() {
+              private var pending: MethodChannel.Result? = null
+              private val permission = "android.permission.ACCESS_LOCAL_NETWORK"
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scotty/local_network").setMethodCallHandler { call, result ->
+                      if (call.method != "request") {
+                          result.notImplemented()
+                      } else if (Build.VERSION.SDK_INT < 37 || applicationInfo.targetSdkVersion < 37 ||
+                                 checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                          result.success(true)
+                      } else if (pending != null) {
+                          result.error("busy", "Permission request already active", null)
+                      } else {
+                          pending = result
+                          requestPermissions(arrayOf(permission), 704)
+                      }
+                  }
+              }
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (requestCode == 704) {
+                      pending?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+                      pending = null
+                  }
+              }
+          }
+          KOTLIN
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
+      - run: flutter test
       - run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:
