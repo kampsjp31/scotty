@@ -106,7 +106,7 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
   if(jsonEncode(authorizedIds)!=jsonEncode(rows.map((p)=>p['id']).toList()))throw StateError('Music changed during download; prepare again.');
   await File('${stage.path}/manifest.json').writeAsString(jsonEncode({
    'user_id':user.id,'ensemble_id':ensembleId,'name':e['name'],'director':director,
-   'default_part':pref?['default_part']??(instruments.isEmpty?null:instruments.first),
+   'default_part':pref?['default_part']??(instruments.isEmpty?null:instruments.first),'assigned_parts':instruments,
    'parts':rows,'expires_at':DateTime.now().add(const Duration(days:7)).toIso8601String()
   }),flush:true);
   if(await backup.exists())await backup.delete(recursive:true);
@@ -117,6 +117,11 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
  }finally{if(await stage.exists())await stage.delete(recursive:true);}
 }
 
+Future<void> _allowLocalNetwork() async{
+ if(!Platform.isAndroid)return;
+ final allowed=await const MethodChannel('scotty/local_network').invokeMethod<bool>('request');
+ if(allowed!=true)throw StateError('Allow local network access in Android settings to use offline live mode.');
+}
 bool _privateIPv4(String address){
  final a=InternetAddress.tryParse(address);
  if(a==null||a.type!=InternetAddressType.IPv4)return false;
@@ -170,7 +175,7 @@ class OfflineHost{
  void call(String? id){song=id;command++;}
  Future<void> close() async{for(final s in _clients.toList())s.destroy();_clients.clear();await server?.close();server=null;}
 }
-Future<Map<String,dynamic>> _poll(String code,String ensemble) async{
+Future<Map<String,dynamic>> pollOfflineSession(String code,String ensemble) async{
  final bits=code.trim().split(':');
  if(bits.length!=3||!_privateIPv4(bits[0])||!RegExp(r'^[0-9a-f]{32}$').hasMatch(bits[2]))throw StateError('Invalid local session code.');
  final port=int.tryParse(bits[1]);if(port==null||port<1024||port>65535)throw StateError('Invalid port.');
@@ -245,12 +250,14 @@ class _OfflineLiveState extends State<_OfflineLive>{
  void selectSong(String? id){
   song=id;final opts=options;
   final preferred=pack.director?'Score':pack.defaultPart;
+  final labels=List<String>.from(pack.data['assigned_parts'] as List? ?? []);
+  opts.sort((a,b){final ai=labels.indexOf(a['instrument'] as String),bi=labels.indexOf(b['instrument'] as String);if(ai>=0||bi>=0){if(ai<0)return 1;if(bi<0)return -1;return ai.compareTo(bi);}return (a['instrument'] as String).compareTo(b['instrument'] as String);});
   part=opts.isEmpty?null:opts.firstWhere((p)=>p['instrument']==preferred,orElse:()=>opts.firstWhere((p)=>p['instrument']!='All',orElse:()=>opts.first))['id'] as String;
  }
  Future<void> start() async{
   setState(()=>busy=true);
   final h=OfflineHost(pack);
-  try{final c=await h.start();if(!mounted){await h.close();return;}setState((){host=h;codes=c;message='Hosting on the local network. Share a session code privately.';});}
+  try{await _allowLocalNetwork();final c=await h.start();if(!mounted){await h.close();return;}setState((){host=h;codes=c;message='Hosting on the local network. Share a session code privately.';});}
   catch(e){await h.close();if(mounted)setState(()=>message='Could not start local host: $e');}
   finally{if(mounted)setState(()=>busy=false);}
  }
@@ -259,14 +266,14 @@ class _OfflineLiveState extends State<_OfflineLive>{
   if(!pack.valid){timer?.cancel();setState((){following=false;connected=false;part=null;message='Offline pack expired. Refresh online.';});return;}
   polling=true;
   try{
-   final r=await _poll(code.text,pack.ensembleId);
+   final r=await pollOfflineSession(code.text,pack.ensembleId);
    if(!mounted||!following)return;
    final c=r['command'] as int;
    setState((){connected=true;if(c!=command){command=c;selectSong(r['song'] as String?);}message=song==null?'Waiting for the director.':options.isEmpty?'This song is not in your offline pack.':'Following local director';});
   }catch(_){if(mounted&&following)setState((){connected=false;message='Local connection interrupted. Last music may be out of date. Check Wi-Fi and session code.';});}
   finally{polling=false;}
  }
- void join(){timer?.cancel();setState((){following=true;command=null;connected=false;});unawaited(poll());timer=Timer.periodic(const Duration(seconds:1),(_)=>unawaited(poll()));}
+ Future<void> join() async{try{await _allowLocalNetwork();}catch(e){if(mounted)setState(()=>message=e.toString());return;}if(!mounted)return;timer?.cancel();setState((){following=true;command=null;connected=false;});unawaited(poll());timer=Timer.periodic(const Duration(seconds:1),(_)=>unawaited(poll()));}
  @override void dispose(){timer?.cancel();if(host!=null)unawaited(host!.close());code.dispose();search.dispose();super.dispose();}
  @override Widget build(BuildContext context){
   final selected=options.where((p)=>p['id']==part).firstOrNull;
