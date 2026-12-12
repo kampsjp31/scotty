@@ -1,3 +1,4 @@
+import 'performance_display.dart';
 import 'dart:async';
 import 'live_performance.dart';
 import 'offline.dart';
@@ -139,7 +140,7 @@ class _CloudScreenState extends State<CloudScreen> {
     if(!mounted)return;
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(
       appBar:AppBar(title:Text(p['title'] as String)),
-      body:PdfViewer.data(bytes,sourceName:p['id'] as String),
+      body:PdfViewer.data(bytes,sourceName:p['id'] as String,params:musicViewerParams),
     )));
   });
   @override
