@@ -7,8 +7,8 @@
 <nav class="navtabs" aria-label="Director views"><button id="tabLive" aria-selected="true">Performance</button><button id="tabLibrary" aria-selected="false">Library</button><button id="tabPlayers" aria-selected="false">Players</button><button id="tabUpload" aria-selected="false">Upload</button></nav><section id="liveSection" style="border:2px solid #526581"><h2>Scotty Live — Performance</h2>
 <p>Students open their ensemble and tap Follow live performance. Call any piece to send its matching part to every following device. Students turn their own pages.</p>
 <p id="liveStatus" role="status" aria-live="polite">Choose an ensemble.</p>
-<button id="liveStart">Start / wait for piece</button> <button id="liveStop">End performance</button>
-<h3>Call a piece</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
+<label>Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label><button id="liveStart">Start / wait for piece</button> <button id="liveStop">End performance</button>
+<h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button><h3>Find next tune</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
 <div id="liveSongs"></div>
 <div id="livePreviewArea" hidden><h3>Director's music</h3><label>View <select id="livePreviewPart"></select></label> <button id="livePreviewButton">Load PDF</button>
 <p id="livePreviewStatus" role="status"></p><a id="livePdfLink" target="_blank" rel="noopener" hidden style="color:#91b5ff">Open PDF in another tab</a>
@@ -67,13 +67,16 @@ function renderLiveSongs(){
     const missing=[...new Set(liveMembers.filter(m=>!g.parts.some(p=>canCover(m.instruments||[m.instrument],p.instrument))).map(m=>(m.instruments||[m.instrument]).join(' / ')))];
     if(missing.length){const warning=document.createElement('small');warning.style.color='#f6c57b';warning.textContent='Missing assigned parts: '+missing.join(', ');d.append(warning,document.createElement('br'));}
     const b=document.createElement('button');const current=liveState?.active&&samePiece(g,liveState);
-    b.textContent=current?'Call again':'Call piece';b.style.width='100%';b.onclick=()=>run(async()=>{if(missing.length&&!confirm('Some assigned instruments have no part. Call anyway?'))return;await callLive(g);});d.append(b);
+    b.textContent=g.song_id===liveState?.next_song_id?'Queued':'Queue next';b.style.width='100%';b.onclick=()=>run(async()=>{if(missing.length&&!confirm('Some assigned instruments have no part. Call anyway?'))return;await queueLive(g);});d.append(b);
     $('liveSongs').append(d);
   }
   if(!$('liveSongs').childElementCount){$('liveSongs').textContent='No matching uploaded pieces.';}
 }
 function renderLiveState(){
   $('liveStatus').textContent=!liveState?.active?'Performance not started':liveState.title?'LIVE · '+liveState.title+' · '+liveState.category:'LIVE · Waiting for next piece';
+  $('queuedTitle').textContent='Up next: '+(liveState?.next_title||'—');
+  if(liveState?.performance_name&&document.activeElement!==$('performanceName'))$('performanceName').value=liveState.performance_name;
+  $('liveStatus').textContent+=(liveState?.active?' · '+liveState.performance_name:'');
   $('liveStatus').style.color=liveState?.active?'#87e5ad':'';
   const current=liveState?.active&&liveState.title?liveCatalog.filter(p=>samePiece(p,liveState)):[];
   const select=$('livePreviewPart'),old=select.value;select.replaceChildren();
@@ -84,10 +87,10 @@ function renderLiveState(){
   renderLiveSongs();
 }
 async function loadLive(e,catalog,members){
-  const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id').eq('ensemble_id',e).maybeSingle());
+  const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title').eq('ensemble_id',e).maybeSingle());
   if(val('ensemble')!==e)return;
-  if(liveEnsemble!==e||liveState?.command_id!==state?.command_id)resetPreview();
-  liveEnsemble=e;liveCatalog=catalog;liveMembers=members;liveState=state;renderLiveState();
+  const changed=liveEnsemble!==e||liveState?.command_id!==state?.command_id;if(changed)resetPreview();
+  liveEnsemble=e;liveCatalog=catalog;liveMembers=members;liveState=state;renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();
 }
 async function previewLive(){
   const p=liveCatalog.find(p=>p.id===val('livePreviewPart'));
@@ -106,7 +109,7 @@ async function previewLive(){
 async function writeLive(active,g=null){
   const e=selected();
   if(liveEnsemble!==e)throw Error('Refresh the selected ensemble before calling a piece.');
-  const state=check(await db.from('performance_state').upsert({ensemble_id:e,active,song_id:g?.song_id??null,title:g?.title??null,category:g?.category??null},{onConflict:'ensemble_id'}).select('active,title,category,command_id,song_id').single());
+  const state=check(await db.from('performance_state').upsert({ensemble_id:e,active,song_id:g?.song_id??null,title:g?.title??null,category:g?.category??null,performance_name:val('performanceName')||'Performance',next_song_id:null},{onConflict:'ensemble_id'}).select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title').single());
   resetPreview();liveState=state;renderLiveState();
 }
 async function callLive(g){
@@ -114,6 +117,12 @@ async function callLive(g){
   msg('Called '+g.title+'. Connected players will load their assigned part.');
   await previewLive();
 }
+async function queueLive(g){
+ if(!liveState?.active)throw Error('Start a named performance first.');
+ liveState=check(await db.from('performance_state').update({next_song_id:g?.song_id??null}).eq('ensemble_id',selected()).select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title').single());renderLiveState();
+}
+bind('launchNext',async()=>{const fresh=check(await db.from('performance_state').select('*').eq('ensemble_id',selected()).single());if(!fresh.active||!fresh.next_song_id)throw Error('Queue a tune first.');const p=liveCatalog.find(p=>p.song_id===fresh.next_song_id);if(!p)throw Error('Refresh repertoire first.');await callLive(p);});
+bind('clearNext',()=>queueLive(null));
 bind('liveStart',async()=>{if(liveState?.active&&liveState.title&&!confirm('Clear the current piece and wait?'))return;await writeLive(true);msg('Performance started.');});
 bind('liveStop',async()=>{if(!confirm('End this ensemble performance?'))return;await writeLive(false);msg('Performance ended.');});
 bind('livePreviewButton',previewLive);
@@ -129,7 +138,7 @@ rosterPending=pending;rosterMembers=members;renderRoster();
 const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));
 await loadLive(e,catalog,members);await refreshSongChoices(e);renderLibrary();
 }
-async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren();for(const e of check(await db.from('ensembles').select('id,name').eq('owner_id',user.id).order('name'))){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;$('ensemble').append(o)}if([...$('ensemble').options].some(o=>o.value===old))$('ensemble').value=old;await detail()}
+async function refresh(){const old=val('ensemble');$('ensemble').replaceChildren();const own=check(await db.from('ensembles').select('id,name,owner_id').order('name'));const co=check(await db.from('memberships').select('ensemble_id').eq('user_id',user.id).eq('member_type','director'));for(const e of own.filter(e=>e.owner_id===user.id||co.some(m=>m.ensemble_id===e.id))){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;$('ensemble').append(o)}if([...$('ensemble').options].some(o=>o.value===old))$('ensemble').value=old;await detail()}
 async function session(){const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=true;$('accessDenied').hidden=true;$('directorAdmin').hidden=true;$('who').textContent=user?.email||'';if(!user)return;const role=check(await db.from('director_roles').select('role').eq('user_id',user.id).maybeSingle());if(!role){$('accessDenied').hidden=false;return;}$('workspace').hidden=false;$('directorAdmin').hidden=role.role!=='administrator';await refresh()}
 bind('deniedLogout',async()=>{check(await db.auth.signOut({scope:'local'}));await session()});
 async function changeDirector(approve){const email=val('directorEmail');if(!email||!$('directorEmail').checkValidity())throw Error('Enter a valid email address.');if(!confirm((approve?'Approve':'Revoke')+' director access for '+email+'?'))return;const result=check(await db.rpc('set_scotty_director',{p_email:email,p_approve:approve}));$('directorEmail').value='';msg(result);}
@@ -446,17 +455,17 @@ function cleanEmail(v){
 }
 function existingEmail(email){return email&&[...rosterMembers,...rosterPending].some(x=>x.email?.toLowerCase()===email);}
 function playerPanel(p,pending){
- const d=libEl('div','','lib-part');
- d.append(libEl('strong',p.display_name||p.email||'Unnamed player'));
+ const wrapper=libEl('div','','lib-part'),menu=document.createElement('details'),summary=document.createElement('summary');summary.textContent=(p.display_name||p.email||'Unnamed player')+' · '+(p.member_type||'member')+'  ⋮';menu.append(summary);wrapper.append(menu);const d=libEl('div','','lib-part');menu.append(d);
  d.append(libEl('p',(p.email||'No email recorded')+' · '+(pending?(new Date(p.expires_at)<=new Date()?'Expired invitation':'Invited — not joined'):'Joined')));
  const groups=[...new Set((p.instruments||[p.instrument]).map(partSection).filter(Boolean))];if(groups.length)d.append(libEl('small','Section access: '+groups.join(', ')));if(!pending&&p.default_part)d.append(libEl('p','Player default: '+p.default_part));
  const name=libInput(d,'Name',p.display_name||'',200);
+ const type=document.createElement('select');for(const v of ['director','staff','section leader','member']){const o=document.createElement('option');o.value=v;o.textContent=v;type.append(o);}type.value=p.member_type||'member';const typeLabel=libEl('label','Member type ');typeLabel.append(type);d.append(typeLabel);
  const instruments=libInput(d,'Assigned parts (semicolon-separated)',(p.instruments||[p.instrument]).join('; '),2000);
  let email=null;
  if(pending)email=libInput(d,'Invitation email (optional)',p.email||'',320);
  const edit=libButton('Save changes',()=>run(async()=>{
   const e=selected(),parts=splitParts(instruments.value);
-  const values={display_name:name.value.trim()||null,instruments:parts};
+  const values={display_name:name.value.trim()||null,instruments:parts,member_type:type.value};
   if(pending){values.email=cleanEmail(email.value);check(await db.from('invites').update(values).eq('ensemble_id',e).eq('code',p.code).select('code').single());}
   else check(await db.from('memberships').update(values).eq('ensemble_id',e).eq('user_id',p.user_id).select('user_id').single());
   await detail();msg('Player updated.');
@@ -469,7 +478,7 @@ function playerPanel(p,pending){
   d.append(libButton('Renew (7 days)',()=>run(async()=>{check(await db.from('invites').update({expires_at:new Date(Date.now()+6.99*86400000).toISOString()}).eq('ensemble_id',selected()).eq('code',p.code).select('code').single());await detail();msg('Invitation renewed.');})));
   d.append(libButton('Revoke invitation',()=>run(async()=>{if(!confirm('Remove this pending player and revoke their code?'))return;check(await db.from('invites').delete().eq('ensemble_id',selected()).eq('code',p.code));await detail();}),'danger'));
  }else d.append(libButton('Remove player',()=>run(async()=>{if(!confirm('Remove this player from the ensemble and revoke access?'))return;check(await db.from('memberships').delete().eq('ensemble_id',selected()).eq('user_id',p.user_id));await detail();}),'danger'));
- return d;
+ return wrapper;
 }
 function renderRoster(){
  const query=val('playerSearch').toLowerCase();
