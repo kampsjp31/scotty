@@ -61,8 +61,9 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
  final user=(await db.auth.getUser()).user;
  if(user==null)throw StateError('Sign in online before preparing music.');
  final e=await db.from('ensembles').select('id,name,owner_id').eq('id',ensembleId).single();
- final director=e['owner_id']==user.id;
- final m=await db.from('memberships').select('instruments').eq('ensemble_id',ensembleId).eq('user_id',user.id).maybeSingle();
+ final role=await db.from('director_roles').select('role').eq('user_id',user.id).maybeSingle();
+ final m=await db.from('memberships').select('instruments,member_type').eq('ensemble_id',ensembleId).eq('user_id',user.id).maybeSingle();
+ final director=role!=null&&(e['owner_id']==user.id||m?['member_type']=='director');
  if(!director&&m==null)throw StateError('You are not a member of this ensemble.');
  final pref=await db.from('player_preferences').select('default_part').eq('ensemble_id',ensembleId).eq('user_id',user.id).maybeSingle();
  final instruments=List<String>.from(m?['instruments'] as List? ?? []);
@@ -81,22 +82,26 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
  final target=Directory('${parent.path}/$ensembleId'),stage=await Directory('${parent.path}/stage-${_randomHex(8)}').create();
  final backup=Directory('${parent.path}/backup-$ensembleId');
  int total=0;
+ Map<String,dynamic>? prior;
+ try{prior=jsonDecode(await File('${target.path}/manifest.json').readAsString()) as Map<String,dynamic>;}catch(_){}
+ final oldIds=(prior?['parts'] as List? ?? []).map((p)=>p['id']).toSet();
  try{
   for(int i=0;i<rows.length;i++){
    final p=rows[i];
    if(db.auth.currentUser?.id!=user.id)throw StateError('Account changed.');
    if(!_validId(p['id'])||!_validId(p['song_id']))throw StateError('Invalid music record.');
    progress('Downloading ${i+1} / ${rows.length}: ${p['title']} · ${p['instrument']}');
-   final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String).timeout(const Duration(seconds:60));
-   total+=bytes.length;
-   if(total>_maxPackBytes)throw StateError('Offline pack exceeds 750 MB.');
-   await File('${stage.path}/${p['id']}.pdf').writeAsBytes(bytes,flush:true);
+   final old=File('${target.path}/${p['id']}.pdf'),dest=File('${stage.path}/${p['id']}.pdf');
+   if(oldIds.contains(p['id'])&&await old.exists()){total+=await old.length();if(total>_maxPackBytes)throw StateError('Offline pack exceeds 750 MB.');await old.copy(dest.path);}
+   else{final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String).timeout(const Duration(seconds:60));total+=bytes.length;if(total>_maxPackBytes)throw StateError('Offline pack exceeds 750 MB.');await dest.writeAsBytes(bytes,flush:true);}
    p.remove('object_path');
   }
   // Recheck membership and account before publishing the snapshot.
   final current=await db.from('ensembles').select('owner_id').eq('id',ensembleId).maybeSingle();
   if(current==null||db.auth.currentUser?.id!=user.id)throw StateError('Ensemble access changed.');
-  final currentRows=await db.from('memberships').select('instruments').eq('ensemble_id',ensembleId).eq('user_id',user.id).maybeSingle();
+  final currentRows=await db.from('memberships').select('instruments,member_type').eq('ensemble_id',ensembleId).eq('user_id',user.id).maybeSingle();
+  final currentRole=await db.from('director_roles').select('role').eq('user_id',user.id).maybeSingle();
+  if(director&&(currentRole==null||(current['owner_id']!=user.id&&currentRows?['member_type']!='director')))throw StateError('Director permission changed.');
   if(!director&&(currentRows==null||jsonEncode(currentRows['instruments'])!=jsonEncode(instruments)))throw StateError('Assignments changed; prepare again.');
   final authorizedIds=<String>[];
   for(int offset=0;;offset+=200){
@@ -114,6 +119,7 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
   if(await target.exists())await target.rename(backup.path);
   try{await stage.rename(target.path);}catch(_){if(await backup.exists())await backup.rename(target.path);rethrow;}
   if(await backup.exists())await backup.delete(recursive:true);
+  if(m!=null){try{await db.from('player_readiness').upsert({'ensemble_id':ensembleId,'user_id':user.id,'downloaded_count':rows.length,'downloaded_at':DateTime.now().toUtc().toIso8601String(),'expires_at':DateTime.now().toUtc().add(const Duration(days:7)).toIso8601String()},onConflict:'ensemble_id,user_id');}catch(_){}}
   progress('Offline pack ready: ${rows.length} PDFs · ${(total/1048576).toStringAsFixed(1)} MB · valid for 7 days.');
  }finally{if(await stage.exists())await stage.delete(recursive:true);}
 }
@@ -216,15 +222,15 @@ class _OfflineScreenState extends State<OfflineScreen>{
   for(final p in packs)Card(child:Column(children:[
    ListTile(title:Text(p.name),subtitle:Text('${p.parts.length} PDFs · ${p.director?'Director':'Player'} · expires ${DateTime.parse(p.data['expires_at'] as String).toLocal().toString().split(' ').first}')),
    Wrap(spacing:8,children:[
-    OutlinedButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_OfflineMusic(pack:p))),child:const Text('Browse downloaded music')),
+    OutlinedButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineMusic(pack:p))),child:const Text('Browse downloaded music')),
     FilledButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_OfflineLive(pack:p))),child:Text(p.director?'Host offline performance':'Join offline performance')),
    ]),
   ])),
  ]));
 }
-class _OfflineMusic extends StatelessWidget{
+class OfflineMusic extends StatelessWidget{
  final OfflinePack pack;
- const _OfflineMusic({required this.pack});
+ const OfflineMusic({required this.pack});
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(children:[
   for(final p in pack.parts)ListTile(title:Text(p['title'] as String),subtitle:Text(p['instrument'] as String),onTap:(){
    if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
