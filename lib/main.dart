@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'cloud.dart';
+import 'director.dart';
+import 'offline.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -159,18 +161,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     : ReorderableListView.builder(padding:const EdgeInsets.all(16),header:const Padding(padding:EdgeInsets.only(bottom:16),child:Text('Rehearsal set • Drag to reorder')),itemCount:setPieces.length,onReorder:move,itemBuilder:(context,i)=>pieceTile(setPieces[i],key:ValueKey(setPieces[i].id)));
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[if(tab==0)IconButton(tooltip:'Import PDFs',onPressed:busy||root==null?null:importPdfs,icon:const Icon(Icons.upload_file))]),
+    appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:scottyCloudReady?Supabase.instance.client.auth.currentUser?.id:null))),icon:const Icon(Icons.wifi_off)),if(scottyCloudReady)IconButton(tooltip:'Director portal',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const DirectorScreen())),icon:const Icon(Icons.admin_panel_settings_outlined)),if(tab==0)IconButton(tooltip:'Import PDFs',onPressed:busy||root==null?null:importPdfs,icon:const Icon(Icons.upload_file))]),
     body:Column(children:[
       if(busy) const LinearProgressIndicator(),
       if(error!=null) Padding(padding:const EdgeInsets.all(12),child:Text(error!)),
       Expanded(child:IndexedStack(index:tab,children:[
         library(),setList(),const CloudScreen(),
         const Padding(padding:EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('Scotty 0.3.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+          Text('Scotty 0.4.0',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
           SizedBox(height:12),
           Text('Local library plus an optional cloud pilot. Imported PDFs are copied into private app storage. Use only authorized music.'),
           SizedBox(height:16),
-          Text('Scotty Live follows your director during a performance. Cloud music requires internet; annotations and permanent offline downloads are planned.'),
+          Text('Scotty Live supports online performance. Prepare offline music while online, then open Offline performances from the top bar to host or join over private local Wi-Fi. Director tools are also in the top bar. Offline packs expire after seven days.'),
         ])),
       ])),
     ]),
