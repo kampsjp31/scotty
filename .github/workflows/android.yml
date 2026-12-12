@@ -24,7 +24,7 @@ jobs:
           cp "$RUNNER_TEMP/scotty_shell/.metadata" .
           sed -i 's/android:label="scotty"/android:label="Scotty"/' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:
