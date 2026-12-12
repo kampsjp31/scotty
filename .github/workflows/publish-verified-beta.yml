@@ -1,0 +1,36 @@
+name: Publish previously verified Android beta
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-verified-beta.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scotty-debug-apk
+          run-id: 49003836534
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Publish APK directly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          mv app-debug.apk scotty.apk
+          sha256sum scotty.apk > scotty.apk.sha256
+          if gh release view android-beta-0-1 >/dev/null 2>&1; then
+            echo "Verified pilot release already exists."
+          else
+            gh release create android-beta-0-1 scotty.apk scotty.apk.sha256 \
+              --target ff06a9ef72661b152763828a629fa97684534a8c --prerelease \
+              --title "Scotty 0.3 Android beta" \
+              --notes "Previously successful Android build 49003836534. Invitation-only debug-signed pilot. Test accounts and authorized test music only. Instructions: https://beamschoice.com/scotty/download/"
+          fi
