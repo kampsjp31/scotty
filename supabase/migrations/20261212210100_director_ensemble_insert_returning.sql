@@ -1,0 +1,1 @@
+alter policy ensemble_read on public.ensembles using((owner_id=(select auth.uid()) and scotty_private.has_director_role()) or scotty_private.is_member(id));
