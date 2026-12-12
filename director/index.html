@@ -44,7 +44,30 @@ bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;
 bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');check(await db.from('ensembles').insert({name:val('ensembleName')}));$('ensembleName').value='';await refresh()});
 bind('refresh',refresh);$('ensemble').onchange=()=>run(async()=>{$('inviteStatus').textContent='';await detail()});
 bind('makeInvite',async()=>{const e=selected();$('inviteStatus').textContent='';if(!val('inviteInstrument'))throw Error('Enter an instrument.');check(await db.from('invites').insert({ensemble_id:e,instrument:val('inviteInstrument')}));$('inviteInstrument').value='';await detail();$('inviteStatus').textContent='Invitation created. Copy or share the new code below.';});
-bind('upload',async()=>{const e=selected(),f=$('pdf').files[0];if(!f||!f.name.toLowerCase().endsWith('.pdf')||f.size>26214400||!val('title')||!val('instrument')||!val('category')||!$('authorized').checked)throw Error('Provide all fields, an authorized PDF under 25 MB, and confirm rights.');const signature=new TextDecoder().decode(await f.slice(0,5).arrayBuffer());if(signature!=='%PDF-')throw Error('Not a PDF.');const p=check(await db.from('parts').insert({ensemble_id:e,title:val('title'),instrument:val('instrument'),category:val('category')}).select().single());const upload=await db.storage.from('scotty-music').upload(p.object_path,f,{contentType:'application/pdf',upsert:false});if(upload.error){await db.from('parts').delete().eq('id',p.id);throw upload.error} $('pdf').value='';$('authorized').checked=false;await detail();msg('Part uploaded. Players can refresh their assigned music.')});
+
+async function transferPdf(path,file){
+  // Materialize the Android document-provider file before sending it. Do not pass a
+  // file-provider stream or SDK-added upload headers through the browser.
+  let bytes;
+  try{bytes=await file.arrayBuffer();}catch(_){throw Error('Cannot read the selected PDF. Download it to your device and select it again.');}
+  if(bytes.byteLength<5||bytes.byteLength>26214400||new TextDecoder().decode(bytes.slice(0,5))!=='%PDF-')throw Error('Invalid PDF or file exceeds 25 MB.');
+  const session=check(await db.auth.getSession()).session;
+  if(!session)throw Error('Your session has expired. Sign in again.');
+  const url='https://juxbjkgyitqimwqswbxj.supabase.co/storage/v1/object/scotty-music/'+path.split('/').map(encodeURIComponent).join('/');
+  const body=new FormData();
+  body.append('cacheControl','0');
+  body.append('file',new Blob([bytes],{type:'application/pdf'}),'part.pdf');
+  let response;
+  try{
+    response=await fetch(url,{method:'POST',headers:{apikey:'sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt',Authorization:'Bearer '+session.access_token},body});
+  }catch(_){throw Error('PDF transfer could not reach storage (network or browser cross-origin restriction). Try one local PDF in desktop Chrome or another network.');}
+  if(!response.ok){
+    const info=await response.json().catch(()=>({}));
+    throw Error('Storage upload HTTP '+response.status+': '+(info.message||info.error||response.statusText));
+  }
+}
+
+bind('upload',async()=>{const e=selected(),f=$('pdf').files[0];if(!f||!f.name.toLowerCase().endsWith('.pdf')||f.size>26214400||!val('title')||!val('instrument')||!val('category')||!$('authorized').checked)throw Error('Provide all fields, an authorized PDF under 25 MB, and confirm rights.');const signature=new TextDecoder().decode(await f.slice(0,5).arrayBuffer());if(signature!=='%PDF-')throw Error('Not a PDF.');const p=check(await db.from('parts').insert({ensemble_id:e,title:val('title'),instrument:val('instrument'),category:val('category')}).select().single());try{await transferPdf(p.object_path,f);}catch(err){const removal=await db.storage.from('scotty-music').remove([p.object_path]);if(!removal.error){const cleanup=await db.from('parts').delete().eq('id',p.id);if(cleanup.error)throw Error(err.message+'; cleanup needed.');}else throw Error(err.message+'; cleanup needed.');throw err;} $('pdf').value='';$('authorized').checked=false;await detail();msg('Part uploaded. Players can refresh their assigned music.')});
 
 let queue=[];
 const tidy=s=>s.replace(/_/g,' ').replace(/\s+/g,' ').trim();
@@ -57,6 +80,11 @@ function infer(file){
   const packet=/\bpacket|UIC[_ ]Drumline/i.test(source);
   const bass=stem.match(/\bbass(?:\s+drum)?[\s-]*(\d+)\b/i);
   const tenorCount=stem.match(/\btenors?[\s-]*([56])[\s-]*drums?\b/i);
+  const numbered=stem.match(/^(.+?)\s*-\s*\d+\s+(Alto Sax(?:ophone)?(?:\s+\d+)?|Bari(?:tone)? Sax(?:ophone)?|Tenor Sax(?:ophone)?|Trumpet(?:\s+\d+)?|Mellophone(?:\s+\d+)?|Trombone(?:\s+\d+)?|Baritone|Euphonium|Tuba|Electric Bass|Drumset|Aux Perc(?:ussion)?|Clarinet(?:\s+\d+)?|Flute(?:\s+\d+)?|Piccolo)$/i);
+  if(numbered){
+    const inst=numbered[2].replace(/\bSaxophone\b/i,'Sax').replace(/\bBaritone Sax\b/i,'Bari Sax').replace(/\bAux Percussion\b/i,'Aux Perc').replace(/\b\w/g,c=>c.toUpperCase());
+    return {file,title:tidy(numbered[1]),instrument:inst,category:val('bulkDefault')||'Repertoire',note:'Detected numbered band part; review assignment.',include:false,status:''};
+  }
   let instrument='', note='';
   if(/\b(?:score|all[\s-]+sections|director[s]?)\b/i.test(stem)){note='Score / all sections: choose All only if appropriate.';}
   else if(bass){if(packet&&Number(bass[1])>=1&&Number(bass[1])<=5)instrument='Bass '+Number(bass[1]);else note='Source bass '+bass[1]+': confirm player assignment.';}
@@ -99,7 +127,7 @@ bind('bulkUpload',async()=>{
   if(!confirm('Publish '+chosen.length+' parts to the selected ensemble?'))return;
   const existing=check(await db.from('parts').select('title,instrument').eq('ensemble_id',e));
   const keys=new Set(existing.map(p=>JSON.stringify([p.title.toLowerCase(),p.instrument.toLowerCase()])));
-  let ok=0,failed=0,skipped=0;
+  let ok=0,failed=0,skipped=0,stopped=false;
   const result=[];
   const controls=[...$('bulkRows').querySelectorAll('input'),$('ensemble'),$('bulkRights'),$('bulkFiles'),$('bulkFolder')];
   controls.forEach(el=>el.disabled=true);
@@ -111,16 +139,16 @@ bind('bulkUpload',async()=>{
       try{
         if(new TextDecoder().decode(await q.file.slice(0,5).arrayBuffer())!=='%PDF-')throw Error('Not a PDF');
         p=check(await db.from('parts').insert({ensemble_id:e,title:q.title,instrument:q.instrument,category:q.category}).select().single());
-        check(await db.storage.from('scotty-music').upload(p.object_path,q.file,{contentType:'application/pdf',upsert:false}));
+        await transferPdf(p.object_path,q.file);
         keys.add(key);q.status='Uploaded';q.include=false;ok++;
       }catch(err){
         if(p){const removal=await db.storage.from('scotty-music').remove([p.object_path]);if(!removal.error){const cleanup=await db.from('parts').delete().eq('id',p.id);if(cleanup.error)result.push('Cleanup needed for '+p.id);}else result.push('Cleanup needed for '+p.id);}
         q.status='Failed: '+(err.message||String(err));failed++;
       }
-      result.push(q.file.name+': '+q.status);$('bulkResult').textContent=result.join('\n');msg('Importing: '+(ok+failed+skipped)+' / '+chosen.length);
+      result.push(q.file.name+': '+q.status);$('bulkResult').textContent=result.join('\n');msg('Importing: '+(ok+failed+skipped)+' / '+chosen.length);if(q.status.includes('PDF transfer could not reach storage')){stopped=true;break;}
     }
   }finally{controls.forEach(el=>el.disabled=false);$('bulkRights').checked=false;renderQueue();}
-  await detail();msg('Bulk import finished: '+ok+' uploaded, '+skipped+' skipped, '+failed+' failed.');
+  await detail();msg('Bulk import '+(stopped?'paused':'finished')+': '+ok+' uploaded, '+skipped+' skipped, '+failed+' failed.'+(stopped?' Remaining files are still queued.':''));
 });
 
 run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
