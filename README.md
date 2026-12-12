@@ -1,23 +1,25 @@
-# Scotty 0.4 — Android director and offline pilot
+# Scotty 0.5 — hybrid ensemble performance pilot
 
-Scotty is an invitation-only digital sheet music development pilot. Use test accounts and original or authorized test music. The cloud pilot, Google sign-in, named player rosters, personal defaults and online live calls remain available.
+Scotty is an invitation-only digital sheet music development pilot. Use test accounts and authorized original/test music until institutional privacy, rights and security review is complete.
 
-- Android installer: https://beamschoice.com/scotty/download/
-- Director website: https://beamschoice.com/scotty/
+Android installer: https://beamschoice.com/scotty/download/
+Director website: https://beamschoice.com/scotty/
 
-## Director portal
-Sign into your account in Ensembles, then tap the director shield in the main toolbar. Create/select an ensemble, call songs online, open the score, manage song details and PDFs, invite/edit/remove players and prepare an offline music pack. Changes use the same cloud database as the website. The full dashboard opens in the system's secure browser tab for CSV roster imports and smart bulk/folder imports (may require browser sign-in).
+## Accounts and roles
+An administrator approves director accounts. An ensemble owner is its director; a director can designate independently approved co-directors, staff, section leaders and members. Only authorized directors call/queue tunes, start/end performance and change member types. Staff may manage music and ordinary player records, not privileged roles. Section leaders can see reported readiness for their assigned section, not other members' private details.
 
-## Offline performance
-1. While online, each player chooses their usual default part and taps **Prepare offline music** in Ensembles. The director prepares the entire ensemble catalog in the director portal. Download again after changes to music, roles, or defaults.
-2. Everyone joins the same trusted private Wi-Fi network or hotspot. Internet access is not needed; make sure the network permits device-to-device traffic.
-3. Open **Offline performances** (Wi-Fi-off icon). The director opens the ensemble and starts a local host. Keep Scotty open and share the generated local session code privately.
-4. Players open their own downloaded ensemble pack, join offline performance and enter the code.
-5. The director calls a song. Players open the corresponding local PDF; alternate authorized parts can be selected for the current piece. The next call returns to the default part when present. Browse offline music separately when there is no local network.
+## Director workflow
+Create/select an ensemble, prepare offline director music in the Android app, start a named performance, queue the next song, then launch when ready. The current score stays separate from the repertoire picker. The web and app share cloud performance state, including queue and name. Both offer roster, library and readiness tools; advanced bulk and CSV import in the app opens the full browser dashboard. For Bluetooth/LAN redundancy with the web portal, open the native hybrid performance on a prepared director device and keep it foregrounded as a relay.
 
-The host sends authenticated song IDs and command numbers over local TCP. It does not distribute PDFs, cloud session tokens, rosters or emails. A trusted private network is required; this is not an audited production transport. Offline and online performance modes are deliberately separate. No automatic cloud failover or offline editing/sync of the cloud roster/catalog is provided. Keep both host and player apps foregrounded.
+## Offline-first and hybrid testing
+1. On the director Android device, sign in online and prepare the offline director pack. This registers its Android Keystore signing public key. If the director switches devices, prepare the new device before players refresh.
+2. Players join the ensemble online, choose a default part, and refresh/download music AFTER the director device is registered. The app reuses unchanged PDFs and caches trusted public keys. The My Music tab displays downloaded ensemble parts; personal import and set list controls are removed, but old personal PDFs are not deleted.
+3. Open the hybrid performance in the native director portal and tap Follow live performance on players' devices. Bluetooth asks for nearby-device permission on compatible phones; both cloud and BLE are active in the hybrid view. Optionally use local private Wi-Fi session codes as another transport.
+4. Call a tune, queue another, verify the queue notification leaves current music alone, launch it, switch parts and resume the default on the next call. Try internet off with Bluetooth on, then Bluetooth off with internet on, then both off and choose a downloaded song manually. Test portrait, landscape, light/dark/system appearance and screen wake behavior.
+5. The browser portal does not broadcast Bluetooth directly. A foreground native director relay can mirror cloud calls; if internet is unavailable, call from the native hybrid screen.
+6. Test on two real Android devices before larger groups. Extended BLE advertising requires compatible Android hardware (Android 8+); reception, Android permission prompts, range and 100-device reliability need physical testing. Signed state uses a device-specific non-exportable ECDSA key and a bounded freshness window. Version ordering rejects older commands; clocks need to be reasonably synchronized. If another director publishes a newer state while the first is offline, the newer state wins rather than silently overwriting it.
+7. The readiness dashboard reports downloaded packs and recent online following only; Bluetooth-only receipt cannot be confirmed from a one-way broadcast.
 
-Offline snapshots are account-scoped, stored privately, and limited to 7 days, 3,000 PDFs and 750 MiB per ensemble. They are removed on explicit sign-out or switching accounts. Previously downloaded files cannot be remotely revoked while the device is offline; refresh the pack online after any changes. No production data, sensitive student records, or copyrighted music without appropriate rights. Android 17 local-network permission may be required. Device-to-device behavior and scale need physical testing.
+Offline packs remain private and account-scoped, valid for 7 days, limited to 3,000 PDFs / 750 MiB per ensemble. Revocation cannot erase a cached pack or cached trust keys from an offline device. Refresh after changes, and don't distribute sensitive or unauthorized scores. New invitations, new files and roster changes require internet.
 
-## Development
-The Android Actions workflow analyzes, tests and builds the APK; a commit marked [publish-beta] or an explicitly requested publishing workflow publishes the raw APK only after success. Use the existing development backend, not a production environment. The schema migration history includes the original cloud setup and subsequent changes; the live development database is the current source of truth. Never expose server secrets.
+The Android Actions workflow analyzes, tests and builds the APK. A [publish-beta] commit publishes only after all steps succeed. Keep the prior release available while testing the new version.
