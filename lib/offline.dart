@@ -16,7 +16,11 @@ const _maxPackBytes=750*1024*1024;
 final _uuid=RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 bool _validId(Object? s)=>s is String&&_uuid.hasMatch(s);
 String _randomHex(int bytes)=>List.generate(bytes,(_)=>Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
-Future<Directory> _root() async=>Directory('${(await getApplicationDocumentsDirectory()).path}/scotty-offline').create(recursive:true);
+Future<Directory> _root() async{
+ final dir=await Directory('${(await getApplicationDocumentsDirectory()).path}/scotty-offline').create(recursive:true);
+ if(Platform.isIOS)await const MethodChannel('scotty/storage').invokeMethod<void>('excludeOfflineBackup');
+ return dir;
+}
 Future<void> clearOfflinePacks() async{
  final root=await _root();
  if(await root.exists())await root.delete(recursive:true);
@@ -129,7 +133,7 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
 }
 
 Future<void> _allowLocalNetwork() async{
- if(!Platform.isAndroid)return;
+ if(!Platform.isAndroid&&!Platform.isIOS)return;
  final allowed=await const MethodChannel('scotty/local_network').invokeMethod<bool>('request');
  if(allowed!=true)throw StateError('Allow local network access in Android settings to use offline live mode.');
 }
@@ -297,7 +301,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
   if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(_){if(foreground)unawaited(syncCloud());}).subscribe();}
-  WidgetsBinding.instance.addPostFrameCallback((_){if(valid&&keys.isNotEmpty)unawaited(enableBluetooth());});
+  WidgetsBinding.instance.addPostFrameCallback((_){if(Platform.isAndroid&&valid&&keys.isNotEmpty)unawaited(enableBluetooth());});
   unawaited(syncCloud());
  }
  @override void didChangeAppLifecycleState(AppLifecycleState state){
@@ -387,6 +391,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   accept(state);
  }
  Future<void> enableBluetooth() async{
+  if(!Platform.isAndroid)return;
   try{
    if(!await allowBluetooth(pack.director))throw StateError('Nearby devices permission was denied.');
    if(!valid)return;
@@ -462,14 +467,14 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   return PerformanceAwake(child:Scaffold(
    appBar:immersive?null:AppBar(toolbarHeight:42,title:Text(p?['title'] as String? ?? pack.name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
     Icon(cloud?Icons.cloud_done:Icons.cloud_off,size:18,color:cloud?Colors.green:Colors.grey),
-    Icon(Icons.bluetooth,size:18,color:(pack.director?ble:lastBle!=null)?Colors.blue:Colors.grey),
+    if(Platform.isAndroid)Icon(Icons.bluetooth,size:18,color:(pack.director?ble:lastBle!=null)?Colors.blue:Colors.grey),
     if(lan||host!=null)const Icon(Icons.wifi,size:18),
     PopupMenuButton<String>(onSelected:(v){
      switch(v){case 'ble':unawaited(enableBluetooth());break;case 'lan':unawaited(startLan());break;case 'manual':unawaited(selectSong(director:false));break;case 'follow':setState((){manual=false;if(latest!=null)showSong(latest!.active?latest!.song:null,latest!.command);});unawaited(presence(true));break;case 'full':setState(()=>immersive=true);break;case 'start':unawaited(namePerformance());break;case 'end':updateState(active:false,launch:true);break;}
     },itemBuilder:(_)=>[
      if(pack.director)const PopupMenuItem(value:'start',child:Text('Start named performance')),
      if(pack.director)const PopupMenuItem(value:'end',child:Text('End performance')),
-     const PopupMenuItem(value:'ble',child:Text('Enable Bluetooth (experimental)')),
+     if(Platform.isAndroid)const PopupMenuItem(value:'ble',child:Text('Enable Bluetooth (experimental)')),
      const PopupMenuItem(value:'lan',child:Text('Connect local Wi-Fi')),
      if(!pack.director)const PopupMenuItem(value:'manual',child:Text('Choose music manually')),
      if(manual)const PopupMenuItem(value:'follow',child:Text('Resume following director')),
@@ -490,7 +495,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
     ],
     Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):PdfViewer.file(pack.file(p['id'] as String).path,key:ValueKey('$shownCommand-$shownPart-${box.maxWidth>box.maxHeight}'),params:musicViewerParams)),
+     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):PdfViewer.file(pack.file(p['id'] as String).path,key:ValueKey('$shownCommand-$shownPart-${box.maxWidth>box.maxHeight}'),params:musicViewerParams)),
      if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
     ]))),
    ])),
