@@ -261,7 +261,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
       Text(performance?['active']==true?'${performance?['performance_name']} · Now playing: ${performance?['title']??'waiting for a piece'}':'Performance stopped'),
       Text('Up next: ${performance?['next_title']??'—'}'),
       Text('${members.where(readyPack).length}/${members.length} report downloaded music · ${members.where(followingNow).length} following online recently'),
-      FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:const Icon(Icons.bluetooth),label:const Text('Open hybrid performance / Bluetooth relay')),
+      FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:Icon(Platform.isIOS?Icons.wifi:Icons.bluetooth),label:Text(Platform.isIOS?'Open hybrid performance / local Wi-Fi':'Open hybrid performance / Bluetooth relay')),
       Wrap(spacing:8,children:[FilledButton(onPressed:busy?null:()=>run(startNamed),child:const Text('Start named performance')),OutlinedButton(onPressed:busy?null:()=>run(()=>call(null,active:false)),child:const Text('End'))]),
       Wrap(spacing:8,children:[FilledButton.icon(onPressed:busy||performance?['next_song_id']==null?null:()=>run(launchNext),icon:const Icon(Icons.play_arrow),label:const Text('Launch next tune')),OutlinedButton(onPressed:busy||performance?['song_id']==null?null:()=>run(currentScore),child:const Text('Current score')),TextButton(onPressed:busy||performance?['next_song_id']==null?null:()=>run(()=>queueSong(null)),child:const Text('Clear queue'))]),
      ],
