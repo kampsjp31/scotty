@@ -1,0 +1,55 @@
+name: Build iOS pilot
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'ios_src/**'
+      - 'scripts/prepare_ios.sh'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scotty-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Verify toolchain
+        run: |
+          xcodebuild -version
+          flutter --version
+      - name: Prepare iOS platform
+        run: bash scripts/prepare_ios.sh
+      - name: Analyze and test shared code
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Compile iPhone and iPad simulator app
+        run: flutter build ios --simulator --debug
+      - name: Save simulator build
+        run: ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app scotty-ios-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scotty-ios-simulator
+          path: scotty-ios-simulator.zip
+          if-no-files-found: error
+      - name: Compile physical-device release without signing
+        run: flutter build ios --release --no-codesign
+      - name: Package unsigned app for development verification
+        run: ditto -c -k --keepParent build/ios/iphoneos/Runner.app scotty-ios-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scotty-ios-unsigned-not-installable
+          path: scotty-ios-unsigned.zip
+          if-no-files-found: error
