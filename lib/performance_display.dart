@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -78,6 +80,14 @@ class _MusicReaderScreenState extends State<MusicReaderScreen>{
   body:SafeArea(child:Stack(children:[Positioned.fill(child:MusicReader(documentRef:widget.documentRef)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))])),
  ));
 }
+class MusicThumbnail extends StatelessWidget{
+ final PdfDocumentRef documentRef;
+ const MusicThumbnail({super.key,required this.documentRef});
+ @override Widget build(BuildContext context)=>IgnorePointer(child:PdfDocumentViewBuilder(documentRef:documentRef,builder:(context,doc)=>doc==null?const Center(child:CircularProgressIndicator()):PdfPageView(document:doc,pageNumber:1,decoration:const BoxDecoration(color:Colors.white)),errorBuilder:(context,error,stack)=>const Center(child:Icon(Icons.picture_as_pdf))));
+}
+Future<File> _viewFile(String scope,String? account) async=>File('${(await getApplicationDocumentsDirectory()).path}/scotty-view-$scope-${account??"local"}.txt');
+Future<bool> readThumbnailPreference(String scope,String? account) async{try{return await (await _viewFile(scope,account)).readAsString()=='grid';}catch(_){return false;}}
+Future<void> saveThumbnailPreference(String scope,String? account,bool grid) async{try{await (await _viewFile(scope,account)).writeAsString(grid?'grid':'list');}catch(_){}}
 class PerformanceAwake extends StatefulWidget {
  final Widget child;
  final bool enabled;
@@ -104,3 +114,4 @@ class _PerformanceAwakeState extends State<PerformanceAwake> with WidgetsBinding
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);if(_held){_holders--;_held=false;unawaited(_apply());}super.dispose();}
  @override Widget build(BuildContext context)=>widget.child;
 }
+

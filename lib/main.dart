@@ -1,3 +1,4 @@
+import 'help.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -50,12 +51,13 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
  @override void dispose(){roleSubscription?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
  @override Widget build(BuildContext context)=>Scaffold(
  appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[
+ IconButton(tooltip:'Help',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const HelpScreen())),icon:const Icon(Icons.help_outline)),
  IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:uid))),icon:const Icon(Icons.wifi_off)),
  if(directorAllowed)IconButton(tooltip:'Director portal',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const DirectorScreen())),icon:const Icon(Icons.admin_panel_settings_outlined))]),
  body:IndexedStack(index:tab,children:[DownloadedMusic(active:tab==0,user:uid),const CloudScreen(),ValueListenableBuilder<ThemeMode>(valueListenable:appearance,builder:(_,mode,child)=>ListView(padding:const EdgeInsets.all(16),children:[
  Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
  SegmentedButton<ThemeMode>(segments:const [ButtonSegment(value:ThemeMode.system,label:Text('System')),ButtonSegment(value:ThemeMode.light,label:Text('Light')),ButtonSegment(value:ThemeMode.dark,label:Text('Dark'))],selected:{mode},onSelectionChanged:(v)=>unawaited(changeTheme(v.first))),
- const SizedBox(height:24),const Text('Scotty 0.5.3.1 · Ensemble music pilot'),const Text('Music is downloaded from your ensembles. For offline performance, refresh while online before leaving internet coverage. Offline packs expire after seven days. Previously imported personal PDFs have been preserved on disk, but are no longer shown here.'),
+ const SizedBox(height:24),const Text('Scotty 0.5.3.2 · Ensemble music pilot'),const Text('Music is downloaded from your ensembles. For offline performance, refresh while online before leaving internet coverage. Offline packs expire after seven days. Previously imported personal PDFs have been preserved on disk, but are no longer shown here.'),
  ]))]),
  bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v){setState(()=>tab=v);if(v==1)unawaited(refreshRole());},destinations:const [NavigationDestination(icon:Icon(Icons.library_music),label:'My Music'),NavigationDestination(icon:Icon(Icons.groups),label:'Ensembles'),NavigationDestination(icon:Icon(Icons.settings),label:'Settings')]));
 }
@@ -90,3 +92,4 @@ class _DownloadedMusicState extends State<DownloadedMusic>{
  OutlinedButton.icon(onPressed:load,icon:const Icon(Icons.refresh),label:const Text('Refresh downloads')),
  ]);
 }
+

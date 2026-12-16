@@ -23,6 +23,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check importer
         run: node --test director/import-parser.test.mjs
+      - name: Check dashboard module syntax
+        run: |
+          node --input-type=module -e "import fs from 'node:fs';const html=fs.readFileSync('director/index.html','utf8');fs.writeFileSync('/tmp/scotty-dashboard.mjs',html.split('<script type=\"module\">')[1].split('</script>')[0]);"
+          node --check /tmp/scotty-dashboard.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

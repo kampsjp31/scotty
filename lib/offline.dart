@@ -246,17 +246,24 @@ class OfflineMusic extends StatefulWidget{
 }
 class _OfflineMusicState extends State<OfflineMusic>{
  String query='';
+ bool grid=false;
+ int gridPage=0;
+ @override void initState(){super.initState();readThumbnailPreference('player',pack.data['user_id'] as String?).then((v){if(mounted)setState(()=>grid=v);});}
  OfflinePack get pack=>widget.pack;
  void open(Map<String,dynamic> p){
   if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
   Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>MusicReaderScreen(title:'${p['title']} · ${p['instrument']}',documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))));
  }
  @override Widget build(BuildContext context){
+  final visible=pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String));
+  final gridParts=visible.skip(gridPage*24).take(24).toList();
   final initial=pack.parts.where((p)=>p['id']==widget.initialPartId).firstOrNull;
   if(initial!=null&&pack.valid)return MusicReaderScreen(title:'${initial['title']} · ${initial['instrument']}',documentRef:PdfDocumentRefFile(pack.file(initial['id'] as String).path));
-  return Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(padding:const EdgeInsets.all(12),children:[
-   TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Find downloaded music')),
-   for(final p in pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String)))ListTile(title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>open(p)),
+  return Scaffold(appBar:AppBar(title:Text(pack.name),actions:[IconButton(tooltip:grid?'List view':'Thumbnail view',onPressed:(){setState((){grid=!grid;gridPage=0;});unawaited(saveThumbnailPreference('player',pack.data['user_id'] as String?,grid));},icon:Icon(grid?Icons.view_list:Icons.grid_view))]),body:ListView(padding:const EdgeInsets.all(12),children:[
+   TextField(onChanged:(v)=>setState((){query=v;gridPage=0;}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Find downloaded music')),
+   if(grid)GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:190,childAspectRatio:.68,crossAxisSpacing:8,mainAxisSpacing:8),itemCount:gridParts.length,itemBuilder:(context,i){final p=gridParts[i];return Card(child:InkWell(onTap:()=>open(p),child:Column(children:[Expanded(child:MusicThumbnail(documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))),Padding(padding:const EdgeInsets.all(6),child:Text('${p['title']} · ${p['instrument']}',maxLines:2,overflow:TextOverflow.ellipsis))])));})
+   else for(final p in visible)ListTile(title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>open(p)),
+   if(grid&&visible.length>24)Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(tooltip:'Previous thumbnails',onPressed:gridPage==0?null:()=>setState(()=>gridPage--),icon:const Icon(Icons.chevron_left)),Text('Page ${gridPage+1} / ${(visible.length/24).ceil()}'),IconButton(tooltip:'Next thumbnails',onPressed:(gridPage+1)*24>=visible.length?null:()=>setState(()=>gridPage++),icon:const Icon(Icons.chevron_right))]),
   ]));
  }
 }
@@ -391,7 +398,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  }
  void showSong(String? id,String? command,{bool shared=false}){
   shownShared=shared;
-  if(id!=null&&!songs.any((p)=>p['song_id']==id)){message='Called song is not downloaded.';if(shared){shownSong=id;shownPart=null;shownCommand=command;}return;}
+  if(id!=null&&!songs.any((p)=>p['song_id']==id)){message='Called song is not downloaded.';shownSong=id;shownPart=null;shownCommand=command;return;}
   shownSong=id;shownCommand=command;
   final opts=options;
   if(shared){shownPart=sharedScore(opts)?['id'] as String?;if(shownPart==null)message='Shared score not downloaded. Refresh your music.';return;}
@@ -539,3 +546,5 @@ class _SongPickerState extends State<_SongPicker>{
   Expanded(child:ListView(children:[for(final p in widget.songs.where((p)=>('${p['title']} ${p['category']}').toLowerCase().contains(query.toLowerCase())))ListTile(title:Text(p['title'] as String),subtitle:Text(p['category'] as String),onTap:()=>Navigator.pop(context,p['song_id'] as String))])),
  ])));
 }
+
+
