@@ -7,7 +7,7 @@ import 'dart:math';
 import 'performance_display.dart';
 import 'dart:async';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -208,12 +208,14 @@ class _DirectorScreenState extends State<DirectorScreen>{
  }
  Future<void> upload(Map<String,dynamic>? song) async{
   if(song!=null)await activeGuard(song['id'] as String);
-  final picked=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf']);if(picked==null)return;
-  final file=picked.files.single;if(file.path==null||file.size>26214400)throw StateError('Choose a PDF under 25 MB.');
+  // Use the native document picker only; no photo library or camera picker.
+  const pdfType=XTypeGroup(label:'PDF sheet music',extensions:['pdf'],mimeTypes:['application/pdf'],uniformTypeIdentifiers:['com.adobe.pdf']);
+  final file=await openFile(acceptedTypeGroups:[pdfType]);if(file==null)return;
+  if(await file.length()>26214400)throw StateError('Choose a PDF under 25 MB.');
   final f=await fields('Upload authorized PDF',song==null?['Title','Category','Instrument']:['Instrument'],song==null?[file.name.replaceFirst(RegExp(r'\.pdf$',caseSensitive:false),''),'Repertoire','']:[''],limits:song==null?[200,100,100]:[100]);
   if(f==null||f.any((x)=>x.isEmpty))return;
   if(!await confirm('Distribution permission','I have permission to distribute this PDF digitally.'))return;
-  final bytes=await File(file.path!).readAsBytes();
+  final bytes=await file.readAsBytes();
   if(bytes.length<5||bytes.length>26214400||String.fromCharCodes(bytes.take(5))!='%PDF-')throw StateError('Invalid PDF.');
   final instrument=f.last;
   if(song==null){final matching=await db.from('songs').select('id,title,category').eq('ensemble_id',selected).eq('title',f[0]).eq('category',f[1]).maybeSingle();song=matching;}

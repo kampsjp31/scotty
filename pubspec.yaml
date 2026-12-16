@@ -9,7 +9,7 @@ dependencies:
     sdk: flutter
   supabase_flutter: 2.18.4
   pdfrx: 3.4.2
-  file_picker: 10.3.10
+  file_selector: 1.1.0
   path_provider: 2.1.5
   pdf: 3.13.1
   crypto: 3.0.7

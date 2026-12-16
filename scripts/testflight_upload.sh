@@ -108,7 +108,9 @@ assert info['CFBundleIdentifier'] == os.environ['APPLE_BUNDLE_ID'], 'Bundle ID m
 assert info['CFBundleVersion'] == os.environ['APPLE_BUILD_NUMBER'], 'Build number mismatch'
 assert info.get('DTSDKName', '').startswith('iphoneos'), 'Not a physical iOS application'
 assert {1, 2}.issubset(info.get('UIDeviceFamily', [])), 'App must target both iPhone and iPad'
-print('Signed iPhone and iPad app validated.')
+for key in ('NSPhotoLibraryUsageDescription', 'NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription'):
+    assert isinstance(info.get(key), str) and info[key].strip(), 'Missing privacy purpose string: ' + key
+print('Signed iPhone and iPad app and required privacy disclosures validated.')
 PY
 # altool looks here for the team API key. Never print it or publish the IPA.
 mkdir -p "$HOME/.appstoreconnect/private_keys"
