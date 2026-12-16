@@ -1,0 +1,56 @@
+name: Scotty iOS — private TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      team_id:
+        description: Apple Developer Team ID (10 characters)
+        type: string
+        required: true
+      bundle_id:
+        description: Registered explicit iOS bundle ID
+        type: string
+        required: true
+        default: com.scottyapp.scotty
+      build_number:
+        description: Unique Apple build number (increase on each upload)
+        type: string
+        required: true
+        default: '12'
+permissions:
+  contents: read
+concurrency:
+  group: scotty-ios-testflight
+  cancel-in-progress: false
+jobs:
+  testflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: ios-testflight
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select supported Xcode
+        run: bash scripts/select_ios_xcode.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare iPhone and iPad platform
+        run: bash scripts/prepare_ios.sh
+      - name: Verify signing configuration tool
+        run: ruby -e "require 'xcodeproj'" || gem install --user-install xcodeproj --no-document
+      - name: Analyze and test shared code
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Sign, verify, and upload privately to App Store Connect
+        env:
+          APPLE_TEAM_ID: ${{ inputs.team_id }}
+          APPLE_BUNDLE_ID: ${{ inputs.bundle_id }}
+          APPLE_BUILD_NUMBER: ${{ inputs.build_number }}
+          IOS_DISTRIBUTION_P12_B64: ${{ secrets.IOS_DISTRIBUTION_P12_B64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APPSTORE_PROFILE_B64: ${{ secrets.IOS_APPSTORE_PROFILE_B64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_PRIVATE_KEY: ${{ secrets.ASC_API_PRIVATE_KEY }}
+        run: bash scripts/testflight_upload.sh
