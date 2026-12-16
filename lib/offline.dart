@@ -246,17 +246,21 @@ class OfflineMusic extends StatefulWidget{
 }
 class _OfflineMusicState extends State<OfflineMusic>{
  String query='';
+ bool grid=false;
+ @override void initState(){super.initState();readThumbnailPreference('player',pack.data['user_id'] as String?).then((v){if(mounted)setState(()=>grid=v);});}
  OfflinePack get pack=>widget.pack;
  void open(Map<String,dynamic> p){
   if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
-  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.file(pack.file(p['id'] as String).path,params:musicViewerParams))));
+  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>MusicReaderScreen(title:'${p['title']} · ${p['instrument']}',documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))));
  }
  @override Widget build(BuildContext context){
+  final visible=pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String));
   final initial=pack.parts.where((p)=>p['id']==widget.initialPartId).firstOrNull;
-  if(initial!=null&&pack.valid)return Scaffold(appBar:AppBar(title:Text('${initial['title']} · ${initial['instrument']}')),body:PdfViewer.file(pack.file(initial['id'] as String).path,params:musicViewerParams));
-  return Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(padding:const EdgeInsets.all(12),children:[
+  if(initial!=null&&pack.valid)return MusicReaderScreen(title:'${initial['title']} · ${initial['instrument']}',documentRef:PdfDocumentRefFile(pack.file(initial['id'] as String).path));
+  return Scaffold(appBar:AppBar(title:Text(pack.name),actions:[IconButton(tooltip:grid?'List view':'Thumbnail view',onPressed:(){setState(()=>grid=!grid);unawaited(saveThumbnailPreference('player',pack.data['user_id'] as String?,grid));},icon:Icon(grid?Icons.view_list:Icons.grid_view))]),body:ListView(padding:const EdgeInsets.all(12),children:[
    TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Find downloaded music')),
-   for(final p in pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String)))ListTile(title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>open(p)),
+   if(grid)GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:190,childAspectRatio:.68,crossAxisSpacing:8,mainAxisSpacing:8),itemCount:visible.length,itemBuilder:(context,i){final p=visible[i];return Card(child:InkWell(onTap:()=>open(p),child:Column(children:[Expanded(child:MusicThumbnail(documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))),Padding(padding:const EdgeInsets.all(6),child:Text('${p['title']} · ${p['instrument']}',maxLines:2,overflow:TextOverflow.ellipsis))])));})
+   else for(final p in visible)ListTile(title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>open(p)),
   ]));
  }
 }
@@ -517,7 +521,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
     ],
     Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path),page:latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):PdfViewer.file(pack.file(p['id'] as String).path,key:ValueKey('$shownCommand-$shownPart-${box.maxWidth>box.maxHeight}'),params:musicViewerParams)),
+     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path),page:latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))),
      if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
     ]))),
    ])),

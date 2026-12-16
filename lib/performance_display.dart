@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -24,22 +26,53 @@ class SharedScoreViewer extends StatelessWidget {
    if(page<1||page>count)return const Center(child:Text('This score does not contain the requested page. Refresh your music.'));
    final pages=[if(page>1)page-1,page,if(page<count)page+1];
    return Column(children:[
-    Expanded(child:Stack(fit:StackFit.expand,children:[
-     for(final n in pages)Offstage(key:ValueKey(n),offstage:n!=page,child:PdfPageView(document:document,pageNumber:n,decoration:const BoxDecoration(color:Colors.white))),
-     if(onTurn!=null)...[
-      Align(alignment:Alignment.centerLeft,child:FractionallySizedBox(widthFactor:.22,heightFactor:1,child:Semantics(button:true,label:'Previous page',enabled:page>1,child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:page>1?()=>onTurn!(page-1):null)))),
-      Align(alignment:Alignment.centerRight,child:FractionallySizedBox(widthFactor:.22,heightFactor:1,child:Semantics(button:true,label:'Next page',enabled:page<count&&page<65535,child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:page<count&&page<65535?()=>onTurn!(page+1):null)))),
-     ],
-    ])),
+    Expanded(child:LayoutBuilder(builder:(context,box)=>GestureDetector(
+     behavior:HitTestBehavior.translucent,
+     onTapUp:onTurn==null?null:(event){
+      if(event.localPosition.dx<box.maxWidth*.25&&page>1)onTurn!(page-1);
+      if(event.localPosition.dx>box.maxWidth*.75&&page<count&&page<65535)onTurn!(page+1);
+     },
+     child:Stack(fit:StackFit.expand,children:[
+      for(final n in pages)Offstage(key:ValueKey(n),offstage:n!=page,child:InteractiveViewer(
+       minScale:1,maxScale:5,child:PdfPageView(document:document,pageNumber:n,decoration:const BoxDecoration(color:Colors.white)))),
+     ]),
+    ))),
     Text('Page $page / $count',style:Theme.of(context).textTheme.bodySmall),
    ]);
   },
   errorBuilder:(context,error,stack)=>const Center(child:Text('Could not open the shared score. Refresh your music.')),
  );
 }
-const musicViewerParams=PdfViewerParams(
- layoutStrategy:SequentialPagesLayout(fitMode:PdfFitMode.fit,margin:4,spacing:8),
-);
+class MusicReader extends StatefulWidget {
+ final PdfDocumentRef documentRef;
+ const MusicReader({super.key,required this.documentRef});
+ @override State<MusicReader> createState()=>_MusicReaderState();
+}
+class _MusicReaderState extends State<MusicReader>{
+ int page=1;
+ @override Widget build(BuildContext context)=>SharedScoreViewer(documentRef:widget.documentRef,page:page,onTurn:(n)=>setState(()=>page=n));
+}
+class MusicReaderScreen extends StatefulWidget {
+ final String title;
+ final PdfDocumentRef documentRef;
+ const MusicReaderScreen({super.key,required this.title,required this.documentRef});
+ @override State<MusicReaderScreen> createState()=>_MusicReaderScreenState();
+}
+class _MusicReaderScreenState extends State<MusicReaderScreen>{
+ bool immersive=false;
+ @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
+  appBar:immersive?null:AppBar(title:Text(widget.title),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),
+  body:SafeArea(child:Stack(children:[Positioned.fill(child:MusicReader(documentRef:widget.documentRef)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))])),
+ ));
+}
+class MusicThumbnail extends StatelessWidget{
+ final PdfDocumentRef documentRef;
+ const MusicThumbnail({super.key,required this.documentRef});
+ @override Widget build(BuildContext context)=>IgnorePointer(child:PdfDocumentViewBuilder(documentRef:documentRef,builder:(context,doc)=>doc==null?const Center(child:CircularProgressIndicator()):PdfPageView(document:doc,pageNumber:1,decoration:const BoxDecoration(color:Colors.white)),errorBuilder:(context,error,stack)=>const Center(child:Icon(Icons.picture_as_pdf))));
+}
+Future<File> _viewFile(String scope,String? account) async=>File('${(await getApplicationDocumentsDirectory()).path}/scotty-view-$scope-${account??"local"}.txt');
+Future<bool> readThumbnailPreference(String scope,String? account) async{try{return await (await _viewFile(scope,account)).readAsString()=='grid';}catch(_){return false;}}
+Future<void> saveThumbnailPreference(String scope,String? account,bool grid) async{try{await (await _viewFile(scope,account)).writeAsString(grid?'grid':'list');}catch(_){}}
 class PerformanceAwake extends StatefulWidget {
  final Widget child;
  final bool enabled;
