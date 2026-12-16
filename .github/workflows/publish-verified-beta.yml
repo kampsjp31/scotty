@@ -32,5 +32,5 @@ jobs:
             gh release create android-beta-0-1 scotty.apk scotty.apk.sha256 \
               --target ff06a9ef72661b152763828a629fa97684534a8c --prerelease \
               --title "Scotty 0.3 Android beta" \
-              --notes "Previously successful Android build 49003836534. Invitation-only debug-signed pilot. Test accounts and authorized test music only. Instructions: https://beamschoice.com/scotty/download/"
+              --notes "Previously successful Android build 49003836534. Invitation-only debug-signed pilot. Test accounts and authorized test music only. Instructions: https://scottyup.com/download/"
           fi

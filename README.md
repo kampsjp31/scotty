@@ -2,8 +2,8 @@
 
 Scotty is an invitation-only digital sheet music development pilot. Use test accounts and authorized original/test music until institutional privacy, rights and security review is complete.
 
-Android installer: https://beamschoice.com/scotty/download/
-Director website: https://beamschoice.com/scotty/
+Android installer: https://scottyup.com/download/
+Director website: https://scottyup.com/
 
 ## Accounts and roles
 An administrator approves director accounts. An ensemble owner is its director; a director can designate independently approved co-directors, staff, section leaders and members. Only authorized directors call/queue tunes, start/end performance and change member types. Staff may manage music and ordinary player records, not privileged roles. Section leaders can see reported readiness for their assigned section, not other members' private details.

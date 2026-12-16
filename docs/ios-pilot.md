@@ -43,4 +43,4 @@ Before institutional testing, complete the privacy/security and copyright review
 - Director rename dialogs and repeated save/cancel on iOS.
 - Sign out and verify downloaded pack is cleared; test account switching.
 
-The current Android APK remains available at https://beamschoice.com/scotty/download/.
+The current Android APK remains available at https://scottyup.com/download/.
