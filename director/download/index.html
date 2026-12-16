@@ -1,22 +1,23 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Scotty | Android testing</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Scotty | App downloads</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101827;color:#e5edf8}*{box-sizing:border-box}body{margin:0}main{max-width:760px;margin:auto;padding:24px}a{color:#b2cbff}header{display:flex;align-items:center;justify-content:space-between;gap:14px}header a{text-decoration:none}h1{font-size:clamp(2.8rem,9vw,4.4rem);margin:.5rem 0;letter-spacing:-.05em}h2{font-size:1.3rem;margin-top:0}p,li{line-height:1.6}section{padding:22px;background:#1e293b;border:1px solid #37465d;border-radius:16px;margin:20px 0}.muted{color:#aebed4}.cta{display:block;background:#a9c4ff;color:#10203d;font-weight:750;text-align:center;text-decoration:none;padding:16px;border-radius:10px}.cta[hidden]{display:none}.warning{border-left:3px solid #e6b976;padding-left:12px;color:#f4d6a7}li{padding-bottom:8px}code{overflow-wrap:anywhere}footer{font-size:.875rem;color:#aebed4}small{line-height:1.5}button{font:inherit}a:focus-visible{outline:3px solid #fff;outline-offset:4px}
 </style>
 </head>
 <body><main>
-<header><strong>SCOTTY</strong></header>
-<h1>Your music.<br>Your ensemble.</h1>
-<p class="muted">Android testing program · Invitation-only cloud pilot</p>
+<header><a href="../"><strong>← SCOTTY</strong></a><a href="../help/">Help guides</a></header>
+<h1>Get Scotty.</h1>
+<p class="muted">App downloads · Invitation-only testing</p>
 <section><h2>Download Scotty for Android</h2>
 <p id="releaseStatus" role="status">Checking the available test build…</p>
 <a class="cta" id="download" hidden>Download Scotty for Android</a>
 <p id="downloadHint" class="muted">No GitHub login or ZIP file needed. Open the APK from your Downloads after it finishes.</p><p id="checksumArea" hidden><small><a id="checksum">Optional: verify download checksum</a></small></p>
-<p class="warning">This is an experimental, debug-signed Android build, not a Google Play release. Only install it if you have agreed to test Scotty. Do not disable Google Play Protect or bypass security restrictions. iPhone and iPad are not supported yet.</p>
+<p class="warning">This is an experimental, debug-signed Android build, not a Google Play release. Only install it if you have agreed to test Scotty. Do not disable Google Play Protect or bypass security restrictions.</p>
 </section>
-<section><h2>1. Install the app</h2><ol>
+<section><h2>Scotty for iPhone &amp; iPad</h2><p>Private TestFlight testing is being prepared. If you are invited, your director will share a TestFlight invitation when the iOS build is ready for testing.</p></section>
+<section><h2>1. Install the Android app</h2><ol>
 <li>Open this page in the browser on your Android phone or tablet. Tap <strong>Download APK</strong>. No GitHub account or ZIP extraction is required.</li>
 <li>Open the downloaded <code>scotty.apk</code> file in your downloads.</li>
 <li>If Android asks for permission to install from this browser or file manager, review the prompt and, if you choose to proceed, enable <strong>Allow from this source</strong> for that app only. Return to the installer and tap <strong>Install</strong>. Keep Play Protect enabled. If the device blocks the app for a security or policy reason, contact the director rather than bypassing it.</li>
@@ -32,7 +33,7 @@
 <section><h2>3. Test live performance</h2><ol>
 <li>Under your ensemble, tap <strong>Follow live performance</strong>. Keep the app open and connected to the internet.</li>
 <li>When your director calls a piece, your assigned instrumental part should open automatically.</li>
-<li>Try scrolling and zooming, then ask the director to call another piece. Check that your screen switches to the correct part.</li>
+<li>Tap the left or right side to turn a page, or pinch to zoom. In synchronized score mode, your director turns the pages. Ask the director to call another piece. Check that your screen switches to the correct part.</li>
 <li>Tell your director if a part is missing, the wrong part opens, or the display is slow to change. Include your device model, Android version and a screenshot with any personal details and invite codes hidden.</li>
 </ol></section>
 <section><h2>Updating Scotty</h2><p>Return to this page for the latest published test APK. Try installing over the existing app. Test builds may use different signing keys, so Android may reject an in-place update. Contact your director before uninstalling: uninstalling removes locally imported PDFs and local set lists. Cloud accounts and assignments are stored separately.</p></section>
@@ -53,6 +54,6 @@
    status.textContent=build.name+' · '+Math.round(asset.size/1000000)+' MB · Published '+new Date(build.published_at).toLocaleDateString();
    const checksum=build.assets.find(a=>a.name==='scotty.apk.sha256');
    if(checksum){document.getElementById('checksum').href=checksum.browser_download_url;document.getElementById('checksumArea').hidden=false;}
- }catch(e){status.textContent='Could not check for the newest test APK. Refresh this page, or use the published 0.3 download below.';const dl=document.getElementById('download');dl.href='https://github.com/kampsjp31/scotty/releases/download/android-beta-29-1/scotty.apk';dl.textContent='Download Scotty 0.3 APK';dl.hidden=false;}
+ }catch(e){status.textContent='Could not check for the newest test APK. Refresh this page, or view the published releases and confirm the current build with your director.';const dl=document.getElementById('download');dl.href='https://github.com/kampsjp31/scotty/releases';dl.textContent='View published builds';dl.hidden=false;}
 })();
 </script></body></html>
