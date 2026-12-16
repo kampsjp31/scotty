@@ -1,8 +1,5 @@
 name: Publish previously verified Android beta
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-verified-beta.yml']
   workflow_dispatch:
 permissions:
   actions: read
