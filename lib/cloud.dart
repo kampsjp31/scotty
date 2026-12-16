@@ -1,3 +1,4 @@
+import 'director_tools.dart';
 import 'dart:async';
 import 'live_performance.dart';
 import 'offline.dart';
@@ -41,8 +42,8 @@ class _CloudScreenState extends State<CloudScreen> {
     if(busy || !mounted)return;
     setState((){busy=true;status='';});
     try{await fn();}
-    on AuthException catch(e){if(mounted)setState(()=>status=e.code=='over_email_send_rate_limit'?'Email limit reached. Try Google sign-in or sign in with an existing confirmed account.':e.message);}
-    catch(e){if(mounted)await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Could not complete action'),content:Text(e is PostgrestException?e.message:e.toString()),actions:[FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('OK'))]));}
+    on AuthException catch(e){if(mounted)await showActionError(context,e.code=='over_email_send_rate_limit'?'Email limit reached. Try Google sign-in or an existing confirmed account.':e);}
+    catch(e){if(mounted)await showActionError(context,e);}
     finally{
       if(mounted){
         setState(()=>busy=false);
@@ -56,14 +57,16 @@ class _CloudScreenState extends State<CloudScreen> {
     final e=await db.from('ensembles').select('id,name,owner_id').order('name');
     if(db.auth.currentUser?.id==id)await bindOfflineAccount(id);
     final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
-    final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type').eq('user_id',id);
+    final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type,device_mode,display_name').eq('user_id',id);
     final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);
     if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);});
+    if(db.auth.currentUser?.isAnonymous==true&&e.isEmpty){await clearOfflinePacks();if(mounted)setState(()=>status='Device pairing revoked or incomplete. Sign out and pair with a new code.');return;}
     // Refresh downloaded repertoire on sign-in or explicit refresh; existing PDFs are reused.
     for(final ensemble in e){if(!mounted||db.auth.currentUser?.id!=id)return;try{await prepareOfflinePack(db,ensemble['id'] as String,(s){if(mounted)setState(()=>status=s);});}catch(_){if(mounted)setState(()=>status='Some music could not be downloaded. Retry offline preparation before performance.');}}
   }
   List<String> defaultChoices(Map<String,dynamic> m){
     final assigned=List<String>.from(m['instruments'] as List);
+    if(m['device_mode']!=null)return assigned;
     return {...assigned,...parts.where((p)=>p['ensemble_id']==m['ensemble_id']).map((p)=>p['instrument'] as String)}.where((i)=>i!='All'&&i!='Score').toList();
   }
   String? defaultPart(Map<String,dynamic> m){
@@ -113,6 +116,15 @@ class _CloudScreenState extends State<CloudScreen> {
     }else{await db.auth.signInWithPassword(email:address,password:password.text);}
     password.clear();
     await load();
+  });
+  Future<void> pairDevice()=>run(()async{
+    final code=invite.text.trim();
+    if(!RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(code))throw StateError('Paste the complete device pairing code.');
+    await db.auth.signInAnonymously();
+    try{await db.rpc('scotty_pair_device',params:{'p_code':code});}
+    catch(e){await db.auth.signOut(scope:SignOutScope.local);rethrow;}
+    invite.clear();await load();
+    if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Device paired.')));
   });
   Future<void> join()=>run(()async{
     final code=invite.text.trim();
@@ -172,11 +184,15 @@ class _CloudScreenState extends State<CloudScreen> {
         const SizedBox(height:16),
         OutlinedButton(onPressed:busy?null:()=>auth(false),child:const Text('Sign in')),
         TextButton(onPressed:busy?null:()=>auth(true),child:const Text('Create test account by email')),
+        const Divider(),
+        const Text('Ensemble-owned tablet or loaner'),
+        TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Device pairing code')),
+        FilledButton.tonal(onPressed:busy?null:pairDevice,child:const Text('Pair ensemble device')),
       ]else...[
-        Text(user.email??'Signed in'),
-        TextButton(onPressed:busy?null:()=>run(()async{await clearOfflinePacks();await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];preferences=[];});}),child:const Text('Sign out')),
-        TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
-        FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble')),
+        Text(user.email??(user.isAnonymous?'Paired ensemble device':'Signed in')),
+        TextButton(onPressed:busy?null:()=>run(()async{await clearOfflinePacks();await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];preferences=[];});}),child:Text(user.isAnonymous?'Unpair on this device':'Sign out')),
+        if(!user.isAnonymous)...[TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
+        FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble'))],
         OutlinedButton.icon(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh),label:const Text('Refresh assigned music')),
         const Text('Authorized music downloads automatically on refresh. Find downloaded parts in My Music. Packs are valid for seven days; refresh before a performance.'),
         if(ensembles.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No ensembles yet. Ask your director for an invitation.')),
@@ -187,14 +203,14 @@ class _CloudScreenState extends State<CloudScreen> {
           for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))...[
             Text('${m['member_type']} · Assigned: '+(m['instruments'] as List).join(', ')),
             if(m['member_type']=='section leader')OutlinedButton(onPressed:busy?null:()=>sectionReadiness(e),child:const Text('Section readiness')),
-            if(defaultChoices(m).isNotEmpty) DropdownButtonFormField<String>(
+            if(defaultChoices(m).isNotEmpty&&m['device_mode']!='fixed') DropdownButtonFormField<String>(
               key:ValueKey("${e['id']}-${defaultPart(m)}-${defaultChoices(m).join('|')}"),
               initialValue:defaultPart(m),isExpanded:true,
               decoration:const InputDecoration(labelText:'Default performance part'),
               items:defaultChoices(m).map((i)=>DropdownMenuItem<String>(value:i,child:Text(i))).toList(),
               onChanged:busy?null:(i)=>saveDefault(m,i),
             ),
-            const Text('Choose your usual part. You can switch to another authorized part during a live song.'),
+            if(m['device_mode']!='fixed')const Text('Choose your usual part. You can switch to another authorized part during a live song.'),
           ],
           if(memberships.any((m)=>m['ensemble_id']==e['id']))
             FilledButton.icon(onPressed:busy?null:()=>follow(e),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
