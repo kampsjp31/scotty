@@ -1,3 +1,4 @@
+import 'action_feedback.dart';
 import 'dart:async';
 import 'live_performance.dart';
 import 'offline.dart';
@@ -41,8 +42,8 @@ class _CloudScreenState extends State<CloudScreen> {
     if(busy || !mounted)return;
     setState((){busy=true;status='';});
     try{await fn();}
-    on AuthException catch(e){if(mounted)setState(()=>status=e.code=='over_email_send_rate_limit'?'Email limit reached. Try Google sign-in or sign in with an existing confirmed account.':e.message);}
-    catch(e){if(mounted)setState(()=>status=e.toString());}
+    on AuthException catch(e){if(mounted)await showActionError(context,e.code=='over_email_send_rate_limit'?'Email limit reached. Try Google sign-in or sign in with an existing confirmed account.':e.message);}
+    catch(e){if(mounted)await showActionError(context,e);}
     finally{
       if(mounted){
         setState(()=>busy=false);
@@ -100,11 +101,11 @@ class _CloudScreenState extends State<CloudScreen> {
   Future<void> auth(bool signup)=>run(()async{
     final address=email.text.trim();
     if(!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(address)){
-      if(mounted)setState(()=>status='Enter a valid email address first.');
+      if(mounted)await showActionError(context,'Enter a valid email address first.');
       return;
     }
     if(password.text.isEmpty || (signup && password.text.length<6)){
-      if(mounted)setState(()=>status=signup?'Create a password of at least six characters.':'Enter your password first.');
+      if(mounted)await showActionError(context,signup?'Create a password of at least six characters.':'Enter your password first.');
       return;
     }
     if(signup){
@@ -117,7 +118,7 @@ class _CloudScreenState extends State<CloudScreen> {
   Future<void> join()=>run(()async{
     final code=invite.text.trim();
     if(!RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(code)){
-      if(mounted)setState(()=>status='Paste the complete invitation code from your director.');
+      if(mounted)await showActionError(context,'Paste the complete invitation code from your director.');
       return;
     }
     try {
@@ -128,12 +129,12 @@ class _CloudScreenState extends State<CloudScreen> {
         if(mounted)setState(()=>status='You are already a member of this ensemble. Ask your director to change your instrument assignment if needed. The new invitation was not used.');
         return;
       }
-      if(mounted)setState(()=>status=e.message);
+      if(mounted)await showActionError(context,e);
       return;
     }
     invite.clear();
     await load();
-    if(mounted)setState(()=>status='Ensemble joined.');
+    if(mounted){setState(()=>status='Ensemble joined.');ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ensemble joined.')));}
   });
   Future<void> sectionReadiness(Map<String,dynamic> e) async{
     final id=db.auth.currentUser?.id;if(id==null)return;

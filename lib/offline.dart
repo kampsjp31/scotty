@@ -249,11 +249,11 @@ class _OfflineMusicState extends State<OfflineMusic>{
  OfflinePack get pack=>widget.pack;
  void open(Map<String,dynamic> p){
   if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
-  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.file(pack.file(p['id'] as String).path,params:musicViewerParams))));
+  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>MusicReaderScreen(title:'${p['title']} · ${p['instrument']}',documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))));
  }
  @override Widget build(BuildContext context){
   final initial=pack.parts.where((p)=>p['id']==widget.initialPartId).firstOrNull;
-  if(initial!=null&&pack.valid)return Scaffold(appBar:AppBar(title:Text('${initial['title']} · ${initial['instrument']}')),body:PdfViewer.file(pack.file(initial['id'] as String).path,params:musicViewerParams));
+  if(initial!=null&&pack.valid)return MusicReaderScreen(title:'${initial['title']} · ${initial['instrument']}',documentRef:PdfDocumentRefFile(pack.file(initial['id'] as String).path));
   return Scaffold(appBar:AppBar(title:Text(pack.name)),body:ListView(padding:const EdgeInsets.all(12),children:[
    TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Find downloaded music')),
    for(final p in pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String)))ListTile(title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>open(p)),
@@ -269,7 +269,7 @@ class OfflineLive extends StatefulWidget{
 class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  OfflineHost? host;
  final code=TextEditingController(),name=TextEditingController();
- Timer? clock;
+ Timer? clock,fastLan;
  SupabaseClient? db;
  HybridState? latest,pending;
  Map<String,String> keys={};
@@ -301,6 +301,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    }else if(call.method=='scanError'&&mounted)setState((){ble=false;message='Bluetooth scan unavailable; internet or manual music still works.';});
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
+  fastLan=Timer.periodic(const Duration(milliseconds:400),(_){if(foreground&&valid&&lan&&!pack.director&&latest?.page!=null)unawaited(pollLan());});
   if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(event){
    if(!foreground||!valid||!onlineAccount)return;
    // Same-command page turns arrive as authorized Realtime data; do not
@@ -479,7 +480,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   if(director){if(latest?.active!=true){setState(()=>message='Start a named performance first.');return;}updateState(active:true,song:latest?.song,next:id);}
   else{setState((){manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
  }
- @override void dispose(){clock?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
+ @override void dispose(){clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
  @override Widget build(BuildContext context){
   final p=options.where((p)=>p['id']==shownPart).firstOrNull;
   final shared=!manual&&latest?.page!=null&&shownCommand==latest?.command;
@@ -517,7 +518,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
     ],
     Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path),page:latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):PdfViewer.file(pack.file(p['id'] as String).path,key:ValueKey('$shownCommand-$shownPart-${box.maxWidth>box.maxHeight}'),params:musicViewerParams)),
+     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path),page:latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))),
      if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
     ]))),
    ])),

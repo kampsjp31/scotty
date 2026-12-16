@@ -9,6 +9,14 @@ Map<String,dynamic>? sharedScore(Iterable<Map<String,dynamic>> parts){
  return matches.length==1?matches.single:null;
 }
 
+/// Resolve page-edge taps in both orientations. Middle taps keep the page.
+int pageForTap({required int page,required int count,required double x,required double width}){
+ if(width<=0)return page;
+ if(x<width*.25&&page>1)return page-1;
+ if(x>width*.75&&page<count&&page<65535)return page+1;
+ return page;
+}
+
 /// A full, fixed PDF page, with no independent scrolling in follow mode.
 /// Keep the adjacent pages rendered locally for responsive page turns.
 class SharedScoreViewer extends StatelessWidget {
@@ -24,22 +32,52 @@ class SharedScoreViewer extends StatelessWidget {
    if(page<1||page>count)return const Center(child:Text('This score does not contain the requested page. Refresh your music.'));
    final pages=[if(page>1)page-1,page,if(page<count)page+1];
    return Column(children:[
-    Expanded(child:Stack(fit:StackFit.expand,children:[
-     for(final n in pages)Offstage(key:ValueKey(n),offstage:n!=page,child:PdfPageView(document:document,pageNumber:n,decoration:const BoxDecoration(color:Colors.white))),
-     if(onTurn!=null)...[
-      Align(alignment:Alignment.centerLeft,child:FractionallySizedBox(widthFactor:.22,heightFactor:1,child:Semantics(button:true,label:'Previous page',enabled:page>1,child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:page>1?()=>onTurn!(page-1):null)))),
-      Align(alignment:Alignment.centerRight,child:FractionallySizedBox(widthFactor:.22,heightFactor:1,child:Semantics(button:true,label:'Next page',enabled:page<count&&page<65535,child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:page<count&&page<65535?()=>onTurn!(page+1):null)))),
-     ],
-    ])),
-    Text('Page $page / $count',style:Theme.of(context).textTheme.bodySmall),
+    Expanded(child:LayoutBuilder(builder:(context,box)=>GestureDetector(
+     behavior:HitTestBehavior.translucent,
+     onTapUp:onTurn==null?null:(event){
+      final target=pageForTap(page:page,count:count,x:event.localPosition.dx,width:box.maxWidth);
+      if(target!=page)onTurn!(target);
+     },
+     child:Stack(fit:StackFit.expand,children:[
+      // Keep adjacent page widgets mounted without reopening the PDF.
+      for(final n in pages)Offstage(key:ValueKey(n),offstage:n!=page,child:InteractiveViewer(
+       minScale:1,maxScale:5,
+       child:PdfPageView(document:document,pageNumber:n,decoration:const BoxDecoration(color:Colors.white)))),
+     ]),
+    ))),
+    Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+     if(onTurn!=null)IconButton(visualDensity:VisualDensity.compact,tooltip:'Previous page',onPressed:page>1?()=>onTurn!(page-1):null,icon:const Icon(Icons.chevron_left)),
+     Text('Page $page / $count',style:Theme.of(context).textTheme.bodySmall),
+     if(onTurn!=null)IconButton(visualDensity:VisualDensity.compact,tooltip:'Next page',onPressed:page<count&&page<65535?()=>onTurn!(page+1):null,icon:const Icon(Icons.chevron_right)),
+    ]),
    ]);
   },
-  errorBuilder:(context,error,stack)=>const Center(child:Text('Could not open the shared score. Refresh your music.')),
+  errorBuilder:(context,error,stack)=>const Center(child:Text('Could not open this PDF. Refresh your music.')),
  );
 }
-const musicViewerParams=PdfViewerParams(
- layoutStrategy:SequentialPagesLayout(fitMode:PdfFitMode.fit,margin:4,spacing:8),
-);
+/// Same single-page viewer for practice and individually assigned live parts.
+class MusicReader extends StatefulWidget {
+ final PdfDocumentRef documentRef;
+ const MusicReader({super.key,required this.documentRef});
+ @override State<MusicReader> createState()=>_MusicReaderState();
+}
+class _MusicReaderState extends State<MusicReader>{
+ int page=1;
+ @override Widget build(BuildContext context)=>SharedScoreViewer(documentRef:widget.documentRef,page:page,onTurn:(n)=>setState(()=>page=n));
+}
+class MusicReaderScreen extends StatefulWidget {
+ final String title;
+ final PdfDocumentRef documentRef;
+ const MusicReaderScreen({super.key,required this.title,required this.documentRef});
+ @override State<MusicReaderScreen> createState()=>_MusicReaderScreenState();
+}
+class _MusicReaderScreenState extends State<MusicReaderScreen>{
+ bool immersive=false;
+ @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
+  appBar:immersive?null:AppBar(title:Text(widget.title),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),
+  body:SafeArea(child:Stack(children:[Positioned.fill(child:MusicReader(documentRef:widget.documentRef)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))])),
+ ));
+}
 class PerformanceAwake extends StatefulWidget {
  final Widget child;
  final bool enabled;

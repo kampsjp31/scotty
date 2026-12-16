@@ -55,7 +55,7 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
  body:IndexedStack(index:tab,children:[DownloadedMusic(active:tab==0,user:uid),const CloudScreen(),ValueListenableBuilder<ThemeMode>(valueListenable:appearance,builder:(_,mode,child)=>ListView(padding:const EdgeInsets.all(16),children:[
  Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
  SegmentedButton<ThemeMode>(segments:const [ButtonSegment(value:ThemeMode.system,label:Text('System')),ButtonSegment(value:ThemeMode.light,label:Text('Light')),ButtonSegment(value:ThemeMode.dark,label:Text('Dark'))],selected:{mode},onSelectionChanged:(v)=>unawaited(changeTheme(v.first))),
- const SizedBox(height:24),const Text('Scotty 0.5 · Ensemble music pilot'),const Text('Music is downloaded from your ensembles. For offline performance, refresh while online before leaving internet coverage. Offline packs expire after seven days. Previously imported personal PDFs have been preserved on disk, but are no longer shown here.'),
+ const SizedBox(height:24),const Text('Scotty 0.5.3.1 · Ensemble music pilot'),const Text('Music is downloaded from your ensembles. For offline performance, refresh while online before leaving internet coverage. Offline packs expire after seven days. Previously imported personal PDFs have been preserved on disk, but are no longer shown here.'),
  ]))]),
  bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v){setState(()=>tab=v);if(v==1)unawaited(refreshRole());},destinations:const [NavigationDestination(icon:Icon(Icons.library_music),label:'My Music'),NavigationDestination(icon:Icon(Icons.groups),label:'Ensembles'),NavigationDestination(icon:Icon(Icons.settings),label:'Settings')]));
 }
