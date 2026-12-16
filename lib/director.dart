@@ -119,7 +119,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   if(shared&&(song==null||sharedScore(songParts(song['id'] as String))==null))throw StateError('Upload the common full score as instrument All before launching synchronized score mode.');
   final fresh=await db.from('performance_state').select('sync_version,performance_name,next_song_id').eq('ensemble_id',selected).maybeSingle();
   final command=newCommandId();
-  final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?,next:(active&&song!=null)?fresh?['next_song_id'] as String?:null,page:shared?1:null);
+  final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?,next:(active&&song!=null)?(fresh?['next_song_id'] as String?):null,page:shared?1:null);
   final result=await db.rpc('publish_scotty_state_v2',params:state.rpcArgs());
   final row=result is List?result.first:result;
   if(row is! Map||row['command_id']!=command)throw StateError('Another director changed the performance. Refresh and retry.');
@@ -327,18 +327,18 @@ class _OnlineConductorState extends State<OnlineConductor>{
  PdfDocumentRef? document;
  String? loadedCommand;
  int page=1;
- bool busy=false,loading=false,immersive=false;
+ bool busy=false,loading=false,immersive=false,turning=false;
  String error='';
  Timer? timer;
  RealtimeChannel? channel;
  bool get allowed=>mounted&&account!=null&&widget.db.auth.currentUser?.id==account;
  @override void initState(){super.initState();channel=widget.db.channel('scotty-conductor-${widget.ensemble}').onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensemble),callback:(_)=>unawaited(refresh())).subscribe();timer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(refresh()));unawaited(refresh());}
  Future<void> refresh() async{
-  if(!allowed||busy||loading)return;
+  if(!allowed||busy||turning||loading)return;
   loading=true;
   try{
    final next=await widget.db.from('performance_state').select().eq('ensemble_id',widget.ensemble).maybeSingle().timeout(const Duration(seconds:5));
-   if(!allowed||busy)return;
+   if(!allowed||busy||turning)return;
    final command=next?['command_id'] as String?;
    if(command!=loadedCommand){
     final ps=widget.parts.where((p)=>p['song_id']==next?['song_id']).toList();
@@ -354,26 +354,35 @@ class _OnlineConductorState extends State<OnlineConductor>{
  Future<void> turn(int target) async{
   if(!allowed||busy||row?['active']!=true)return;
   if(row?['shared_page']==null){setState(()=>page=target);return;}
-  final previous=page;
-  setState((){busy=true;page=target;});
+  setState(()=>page=target);
+  if(turning)return;
+  turning=true;
   try{
-   final result=await widget.db.from('performance_state').update({'shared_page':target}).eq('ensemble_id',widget.ensemble).eq('command_id',row!['command_id']).eq('active',true).eq('shared_page',previous).select().maybeSingle().timeout(const Duration(seconds:5));
-   if(result==null)throw StateError('Performance changed.');
-   if(mounted)setState(()=>row=result);
-  }catch(e){if(mounted){setState(()=>page=previous);await showActionError(context,e);}}
-  finally{if(mounted){setState(()=>busy=false);unawaited(refresh());}}
+   // Absolute page numbers, one conditional write at a time. Further taps
+   // update the display immediately and coalesce to the newest desired page.
+   final command=row!['command_id'];
+   while(allowed&&row?['command_id']==command&&page!=row?['shared_page']){
+    final desired=page,confirmed=row!['shared_page'];
+    final result=await widget.db.from('performance_state').update({'shared_page':desired}).eq('ensemble_id',widget.ensemble).eq('command_id',command).eq('active',true).eq('shared_page',confirmed).select().maybeSingle().timeout(const Duration(seconds:5));
+    if(result==null)throw StateError('Performance changed. Refresh the score.');
+    if(!allowed)return;
+    setState(()=>row=result);
+   }
+  }catch(e){if(mounted){setState(()=>page=(row?['shared_page'] as num?)?.toInt()??1);await showActionError(context,e);}}
+  finally{turning=false;if(mounted)unawaited(refresh());}
  }
  Future<void> launch() async{
-  if(!allowed||busy||loading)return;setState(()=>busy=true);
+  if(!allowed||busy||turning||loading)return;setState(()=>busy=true);
   try{await widget.db.rpc('scotty_launch_next',params:{'p_ensemble':widget.ensemble,'p_expected':row!['sync_version'],'p_command':newCommandId()});}
   catch(e){if(mounted)await showActionError(context,e);}
   finally{if(mounted){setState(()=>busy=false);await refresh();}}
  }
  @override void dispose(){timer?.cancel();final c=channel;if(c!=null)unawaited(widget.db.removeChannel(c));super.dispose();}
  @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(appBar:immersive?null:AppBar(title:Text(row?['title'] as String? ?? 'Performance'),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),body:SafeArea(child:Column(children:[
- if(!immersive)ListTile(title:Text('Up next: ${row?['next_title']??'—'}'),subtitle:Text(row?['shared_page']!=null?'Synchronized score':'Individual parts'),trailing:FilledButton(onPressed:busy||row?['next_song_id']==null?null:launch,child:const Text('Launch next'))),
+ if(!immersive)ListTile(title:Text('Up next: ${row?['next_title']??'—'}'),subtitle:Text(row?['shared_page']!=null?'Synchronized score':'Individual parts'),trailing:FilledButton(onPressed:busy||turning||row?['next_song_id']==null?null:launch,child:const Text('Launch next'))),
  if(error.isNotEmpty)Text(error),
- if(busy)const LinearProgressIndicator(minHeight:2),
+ if(busy||turning)const LinearProgressIndicator(minHeight:2),
  Expanded(child:Stack(children:[Positioned.fill(child:document==null||row?['active']!=true?const Center(child:Text('Waiting for music or score unavailable.')):SharedScoreViewer(key:ValueKey(loadedCommand),documentRef:document!,page:page,onTurn:turn)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))]))
  ]))));
 }
+

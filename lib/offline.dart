@@ -273,7 +273,7 @@ class OfflineLive extends StatefulWidget{
 class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  OfflineHost? host;
  final code=TextEditingController(),name=TextEditingController();
- Timer? clock;
+ Timer? clock,fastLan;
  SupabaseClient? db;
  HybridState? latest,pending;
  Map<String,String> keys={};
@@ -305,6 +305,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    }else if(call.method=='scanError'&&mounted)setState((){ble=false;message='Bluetooth scan unavailable; internet or manual music still works.';});
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
+  fastLan=Timer.periodic(const Duration(milliseconds:400),(_){if(foreground&&valid&&lan&&!pack.director&&latest?.page!=null)unawaited(pollLan());});
   if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(event){
    if(!foreground||!valid||!onlineAccount)return;
    // Same-command page turns arrive as authorized Realtime data; do not
@@ -394,7 +395,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  }
  void showSong(String? id,String? command,{bool shared=false}){
   shownShared=shared;
-  if(id!=null&&!songs.any((p)=>p['song_id']==id)){message='Called song is not downloaded.';if(shared){shownSong=id;shownPart=null;shownCommand=command;}return;}
+  if(id!=null&&!songs.any((p)=>p['song_id']==id)){message='Called song is not downloaded.';shownSong=id;shownPart=null;shownCommand=command;return;}
   shownSong=id;shownCommand=command;
   final opts=options;
   if(shared){shownPart=sharedScore(opts)?['id'] as String?;if(shownPart==null)message='Shared score not downloaded. Refresh your music.';return;}
@@ -483,7 +484,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   if(director){if(latest?.active!=true){setState(()=>message='Start a named performance first.');return;}updateState(active:true,song:latest?.song,next:id);}
   else{setState((){manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
  }
- @override void dispose(){clock?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
+ @override void dispose(){clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
  @override Widget build(BuildContext context){
   final p=options.where((p)=>p['id']==shownPart).firstOrNull;
   final shared=!manual&&latest?.page!=null&&shownCommand==latest?.command;
@@ -542,3 +543,4 @@ class _SongPickerState extends State<_SongPicker>{
   Expanded(child:ListView(children:[for(final p in widget.songs.where((p)=>('${p['title']} ${p['category']}').toLowerCase().contains(query.toLowerCase())))ListTile(title:Text(p['title'] as String),subtitle:Text(p['category'] as String),onTap:()=>Navigator.pop(context,p['song_id'] as String))])),
  ])));
 }
+
