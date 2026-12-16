@@ -42,7 +42,7 @@ class _CloudScreenState extends State<CloudScreen> {
     setState((){busy=true;status='';});
     try{await fn();}
     on AuthException catch(e){if(mounted)setState(()=>status=e.code=='over_email_send_rate_limit'?'Email limit reached. Try Google sign-in or sign in with an existing confirmed account.':e.message);}
-    catch(e){if(mounted)setState(()=>status=e.toString());}
+    catch(e){if(mounted)await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Could not complete action'),content:Text(e is PostgrestException?e.message:e.toString()),actions:[FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('OK'))]));}
     finally{
       if(mounted){
         setState(()=>busy=false);

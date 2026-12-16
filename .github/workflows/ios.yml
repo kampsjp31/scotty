@@ -1,7 +1,7 @@
 name: Build iOS pilot
 on:
   push:
-    branches: [main]
+    branches: [main, v0.5.3-development]
     paths:
       - 'lib/**'
       - 'test/**'

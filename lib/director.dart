@@ -1,3 +1,4 @@
+import 'help.dart';
 import 'edit_fields.dart';
 import 'hybrid.dart';
 import 'dart:math';
@@ -24,12 +25,13 @@ class _DirectorScreenState extends State<DirectorScreen>{
  String? ensemble;
  String message='',query='';
  bool sharedLaunch=false;
- bool busy=false,approved=false,accountDirector=false,administrator=false;
+ bool busy=false,approved=false,accountDirector=false,administrator=false,grid=false;
+ final thumbnails=<String,Future<Uint8List>>{};
  bool get canCall=>ensembles.any((e)=>e['id']==ensemble&&e['manage_role']=='director');
  int tab=0;
  @override void initState(){
   super.initState();
-  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){setState((){ensembles=[];songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;approved=false;});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
+  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){thumbnails.clear();setState((){ensembles=[];songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;approved=false;});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
   unawaited(run(load));
  }
  @override void dispose(){auth?.cancel();super.dispose();}
@@ -51,7 +53,9 @@ class _DirectorScreenState extends State<DirectorScreen>{
   final rows=<Map<String,dynamic>>[];
   for(final e in available){final type=co.where((m)=>m['ensemble_id']==e['id']).firstOrNull?['member_type'];if(role!=null&&(e['owner_id']==uid||type=='director'))rows.add({...e,'manage_role':'director'});else if(type=='staff')rows.add({...e,'manage_role':'staff'});}
   if(!mounted||db.auth.currentUser?.id!=uid)return;
-  setState((){accountDirector=role!=null;administrator=role?['role']=='administrator';approved=role!=null||rows.isNotEmpty;});
+  final view=await readThumbnailPreference('director',uid);
+  if(!mounted||db.auth.currentUser?.id!=uid)return;
+  setState((){grid=view;accountDirector=role!=null;administrator=role?['role']=='administrator';approved=role!=null||rows.isNotEmpty;});
   if(!approved){status('Director or staff authorization required.');return;}
   if(!mounted||db.auth.currentUser?.id!=uid)return;
   setState((){ensembles=List<Map<String,dynamic>>.from(rows);if(!ensembles.any((e)=>e['id']==ensemble))ensemble=ensembles.isEmpty?null:ensembles.first['id'] as String;if(!canCall&&tab==0)tab=1;});
@@ -260,8 +264,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
   }
  }
  @override Widget build(BuildContext context){
-  final filtered=songs.where((s)=>('${s['title']} ${s['category']}').toLowerCase().contains(query.toLowerCase()));
-  return PerformanceAwake(enabled:approved&&tab==0&&performance?['active']==true,child:Scaffold(appBar:AppBar(title:const Text('Director portal'),actions:[IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+  final filtered=songs.where((s)=>('${s['title']} ${s['category']}').toLowerCase().contains(query.toLowerCase())).toList();
+  return PerformanceAwake(enabled:approved&&tab==0&&performance?['active']==true,child:Scaffold(appBar:AppBar(title:const Text('Director portal'),actions:[IconButton(tooltip:'Help',onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const HelpScreen())),icon:const Icon(Icons.help_outline)),IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
    if(busy)const LinearProgressIndicator(),
    if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(message)),
    if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
@@ -283,8 +287,10 @@ class _DirectorScreenState extends State<DirectorScreen>{
      ],
      if(tab==0||tab==1)...[
       TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(labelText:'Search repertoire')),
+      if(tab==1)IconButton(tooltip:grid?'List view':'Thumbnail view',onPressed:(){setState(()=>grid=!grid);unawaited(saveThumbnailPreference('director',db.auth.currentUser?.id,grid));},icon:Icon(grid?Icons.view_list:Icons.grid_view)),
       if(tab==1)FilledButton.icon(onPressed:busy?null:()=>run(()=>upload(null)),icon:const Icon(Icons.upload_file),label:const Text('Upload PDF')),
-      for(final s in filtered)Card(child:ListTile(title:Text(s['title'] as String),subtitle:Text('${s['category']} · ${songParts(s['id'] as String).length} parts'),onTap:busy?null:()=>run(()=>tab==0?queueSong(s):showParts(s)),trailing:tab==0?TextButton(onPressed:busy?null:()=>run(()=>queueSong(s)),child:Text(s['id']==performance?['next_song_id']?'Queued':'Queue')):PopupMenuButton<String>(enabled:!busy,onSelected:(a)=>run(()async{switch(a){case 'edit':await editSong(s);break;case 'parts':await showParts(s);break;case 'add':await upload(s);break;case 'remove':await removeSong(s);break;}}),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit song details')),PopupMenuItem(value:'parts',child:Text('Edit parts')),PopupMenuItem(value:'add',child:Text('Add a part')),PopupMenuItem(value:'remove',child:Text('Remove song'))]))),
+      if(tab==1&&grid)GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:190,childAspectRatio:.68,crossAxisSpacing:8,mainAxisSpacing:8),itemCount:filtered.length,itemBuilder:(context,i){final s=filtered[i];final ps=songParts(s['id'] as String);final p=ps.firstOrNull;return Card(child:InkWell(onTap:busy?null:()=>run(()=>showParts(s)),child:Column(children:[Expanded(child:p==null?const Icon(Icons.picture_as_pdf):FutureBuilder<Uint8List>(future:thumbnails.putIfAbsent(p['id'] as String,()=>db.storage.from('scotty-music').download(p['object_path'] as String)),builder:(context,snapshot)=>snapshot.hasData?MusicThumbnail(documentRef:PdfDocumentRefData(snapshot.data!,sourceName:'thumb-${p['id']}')):const Center(child:Icon(Icons.picture_as_pdf)))),Padding(padding:const EdgeInsets.all(6),child:Text(s['title'] as String,maxLines:2,overflow:TextOverflow.ellipsis))])));})
+      else for(final s in filtered)Card(child:ListTile(title:Text(s['title'] as String),subtitle:Text('${s['category']} · ${songParts(s['id'] as String).length} parts'),onTap:busy?null:()=>run(()=>tab==0?queueSong(s):showParts(s)),trailing:tab==0?TextButton(onPressed:busy?null:()=>run(()=>queueSong(s)),child:Text(s['id']==performance?['next_song_id']?'Queued':'Queue')):PopupMenuButton<String>(enabled:!busy,onSelected:(a)=>run(()async{switch(a){case 'edit':await editSong(s);break;case 'parts':await showParts(s);break;case 'add':await upload(s);break;case 'remove':await removeSong(s);break;}}),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit song details')),PopupMenuItem(value:'parts',child:Text('Edit parts')),PopupMenuItem(value:'add',child:Text('Add a part')),PopupMenuItem(value:'remove',child:Text('Remove song'))]))),
      ],
      if(tab==2)...[
       FilledButton.icon(onPressed:busy?null:()=>run(()=>editPlayer(null)),icon:const Icon(Icons.person_add),label:const Text('Invite player')),

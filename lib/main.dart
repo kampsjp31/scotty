@@ -1,3 +1,4 @@
+import 'help.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -50,6 +51,7 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
  @override void dispose(){roleSubscription?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
  @override Widget build(BuildContext context)=>Scaffold(
  appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[
+ IconButton(tooltip:'Help',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const HelpScreen())),icon:const Icon(Icons.help_outline)),
  IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:uid))),icon:const Icon(Icons.wifi_off)),
  if(directorAllowed)IconButton(tooltip:'Director portal',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const DirectorScreen())),icon:const Icon(Icons.admin_panel_settings_outlined))]),
  body:IndexedStack(index:tab,children:[DownloadedMusic(active:tab==0,user:uid),const CloudScreen(),ValueListenableBuilder<ThemeMode>(valueListenable:appearance,builder:(_,mode,child)=>ListView(padding:const EdgeInsets.all(16),children:[
