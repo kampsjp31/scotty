@@ -113,7 +113,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       final songId=state['song_id'] as String?;
       if(songId==null){setState(()=>message='The director needs to call a song again.');return;}
       setState((){if(page!=null||sharedPage!=null){pdf=null;currentPartId=null;title=null;}commandId=id;sharedPage=page;pageRevision=revision;availableParts=[];message='Loading '+selected+'…';});
-      unawaited(loadPart(token,songId,instruments,selected,shared:page!=null));
+      unawaited(loadPart(token,songId,instruments,selected,synchronized:page!=null));
     }catch(_){
       if(mounted)setState((){online=false;if(pdf==null)message='Connection interrupted. Scotty will retry automatically.';});
     }finally{
@@ -121,14 +121,14 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(checkAgain && mounted && foreground){checkAgain=false;unawaited(sync());}
     }
   }
-  Future<void> loadPart(int token,String songId,List<String> instruments,String selected,{bool shared=false}) async {
+  Future<void> loadPart(int token,String songId,List<String> instruments,String selected,{bool synchronized=false}) async {
     try{
       List<Map<String,dynamic>> rows;
       try{rows=List<Map<String,dynamic>>.from(await db.from('parts').select('id,title,instrument,object_path')
         .eq('ensemble_id',widget.ensembleId).eq('song_id',songId).order('id').timeout(const Duration(seconds:5)));}
       catch(_){if(pack?.valid!=true)rethrow;rows=pack!.parts.where((p)=>p['song_id']==songId).toList();}
       if(!allowed || token!=generation)return;
-      if(shared){
+      if(synchronized){
        final score=sharedScore(rows);
        if(score==null){setState(()=>message='Shared score not available. Ask your director to upload an All PDF and refresh your music.');return;}
        await displayPart(token,score,selectedTitle:selected);

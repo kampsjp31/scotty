@@ -301,7 +301,17 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    }else if(call.method=='scanError'&&mounted)setState((){ble=false;message='Bluetooth scan unavailable; internet or manual music still works.';});
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
-  if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(_){if(foreground)unawaited(syncCloud());}).subscribe();}
+  if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(event){
+   if(!foreground||!valid||!onlineAccount)return;
+   // Same-command page turns arrive as authorized Realtime data; do not
+   // wait for a new REST round trip or the background polling timer.
+   final row=event.newRecord;
+   if(!pack.director&&latest?.page!=null&&row['command_id']==latest?.command&&row['song_id']==latest?.song&&row['active']==true&&row['shared_page']!=null&&row['sync_version'] is num){
+    final state=HybridState.fromCloud(pack.ensembleId,row);
+    if(state.newerThan(latest))accept(state);
+   }
+   unawaited(syncCloud());
+  }).subscribe();}
   WidgetsBinding.instance.addPostFrameCallback((_){if(Platform.isAndroid&&valid&&keys.isNotEmpty)unawaited(enableBluetooth());});
   unawaited(syncCloud());
  }

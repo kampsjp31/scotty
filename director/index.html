@@ -544,7 +544,7 @@ bind('rosterImport',async()=>{
 setInterval(async()=>{if(busy||!user||$('workspace').hidden||!liveEnsemble||$('liveSection').hidden)return;const e=liveEnsemble;
  try{const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title,shared_page').eq('ensemble_id',e).maybeSingle());
  if(busy||!user||liveEnsemble!==e)return;
- const changed=state?.command_id!==liveState?.command_id,metadata=state?.next_song_id!==liveState?.next_song_id||state?.performance_name!==liveState?.performance_name;
+ const changed=state?.command_id!==liveState?.command_id,metadata=state?.next_song_id!==liveState?.next_song_id||state?.performance_name!==liveState?.performance_name||state?.shared_page!==liveState?.shared_page;
  if(changed||metadata){if(changed)resetPreview();liveState=state;renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();}
  const readiness=check(await db.from('player_readiness').select('*').eq('ensemble_id',e));if(liveEnsemble!==e||busy)return;
  for(const m of liveMembers)m.readiness=readiness.find(r=>r.user_id===m.user_id)||null;renderReadiness(liveMembers);

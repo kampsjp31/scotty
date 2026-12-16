@@ -4,7 +4,6 @@ import 'dart:math';
 import 'performance_display.dart';
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -110,6 +109,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false,String? name,bool shared=false}) async{
   if(!canCall)throw StateError('Only directors can call songs.');
   if(shared&&(song==null||sharedScore(songParts(song['id'] as String))==null))throw StateError('Upload the common full score as instrument All before launching synchronized score mode.');
+  final sharedPart=shared?sharedScore(songParts(song!['id'] as String)):null;
+  final sharedBytes=sharedPart==null?null:await db.storage.from('scotty-music').download(sharedPart['object_path'] as String);
   final fresh=await db.from('performance_state').select('sync_version,performance_name').eq('ensemble_id',selected).maybeSingle();
   final command=newCommandId();
   final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?,page:shared?1:null);
@@ -117,7 +118,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   final row=result is List?result.first:result;
   if(row is! Map||row['command_id']!=command)throw StateError('Another director changed the performance. Refresh and retry.');
   await detail();status(song==null?(active?'Waiting for a piece':'Performance ended'):'Called ${song['title']}');
-  if(preview&&song!=null&&shared){await openSharedScore(sharedScore(songParts(song['id'] as String))!,command,1);}
+  if(preview&&song!=null&&shared){await openSharedScore(sharedPart!,command,1,preloaded:sharedBytes);}
   else if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
  }
  bool readyPack(Map<String,dynamic> p){
@@ -166,9 +167,9 @@ class _DirectorScreenState extends State<DirectorScreen>{
   if(page!=null){final score=sharedScore(ps);if(score==null)throw StateError('Shared score unavailable.');await openSharedScore(score,performance!['command_id'] as String,page);return;}
   await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));
  }
- Future<void> openSharedScore(Map<String,dynamic> p,String command,int page) async{
+ Future<void> openSharedScore(Map<String,dynamic> p,String command,int page,{Uint8List? preloaded}) async{
   final e=selected,uid=db.auth.currentUser?.id;
-  final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String);
+  final bytes=preloaded??await db.storage.from('scotty-music').download(p['object_path'] as String);
   if(!mounted||uid!=db.auth.currentUser?.id||e!=selected)return;
   await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>_OnlineSharedScore(db:db,ensemble:e,command:command,initialPage:page,bytes:bytes,part:p)));
   if(mounted)await detail();
@@ -354,7 +355,7 @@ class _OnlineSharedScoreState extends State<_OnlineSharedScore>{
   body:SafeArea(child:Column(children:[
    if(!immersive)const Text('Synchronized score · Tap left or right edge to turn pages'),
    if(error.isNotEmpty)Text(error,textAlign:TextAlign.center),
-   if(busy)const LinearProgressIndicator(minHeight:2),
+   SizedBox(height:2,child:busy?const LinearProgressIndicator(minHeight:2):null),
    Expanded(child:ended?const Center(child:Text('This synchronized score is no longer active. Return to Performance.')):Stack(children:[
     Positioned.fill(child:SharedScoreViewer(documentRef:PdfDocumentRefData(widget.bytes,sourceName:'shared-${widget.part['id']}'),page:page,onTurn:busy?null:turn)),
     if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
