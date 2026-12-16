@@ -30,6 +30,18 @@ void main(){
    expect(await verifyState(packet,ensemble,{}),isNull);
    final damaged=Uint8List.fromList(packet);damaged[34]^=1;
    expect(await verifyState(damaged,ensemble,keys),isNull);
+   expect(packet.first,1);expect(parsed?.page,isNull);
+   final shared=HybridState(ensemble:ensemble,command:command,name:'Handbell concert',active:true,version:state.version+1,song:song,next:next,page:12);
+   final sharedPacket=await signState(shared,ensemble,publicKey);
+   expect(sharedPacket.first,2);expect(sharedPacket.length,lessThanOrEqualTo(220));
+   final sharedParsed=await verifyState(sharedPacket,ensemble,keys);
+   expect(sharedParsed?.page,12);expect(sharedParsed?.command,command);expect(sharedParsed?.newerThan(state),isTrue);
+   expect(shared.rpcArgs()['p_page'],12);
+   expect(HybridState.fromCloud(ensemble,{'command_id':command,'active':true,'sync_version':shared.version,'song_id':song,'shared_page':12}).page,12);
+   final alteredPage=Uint8List.fromList(sharedPacket);alteredPage[91]^=1;
+   expect(await verifyState(alteredPage,ensemble,keys),isNull);
+   final invalid=HybridState(ensemble:ensemble,command:command,name:'Invalid',active:true,version:state.version,song:song,page:0);
+   await expectLater(signState(invalid,ensemble,publicKey),throwsFormatException);
   }finally{messenger.setMockMethodCallHandler(radio,null);}
  });
  test('UUIDs and ordering',(){

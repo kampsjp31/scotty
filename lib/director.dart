@@ -4,6 +4,7 @@ import 'dart:math';
 import 'performance_display.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +24,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Map<String,dynamic>? performance;
  String? ensemble;
  String message='',query='';
+ bool sharedLaunch=false;
  bool busy=false,approved=false,accountDirector=false,administrator=false;
  bool get canCall=>ensembles.any((e)=>e['id']==ensemble&&e['manage_role']=='director');
  int tab=0;
@@ -70,7 +72,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   final prefs=await db.from('player_preferences').select('user_id,default_part').eq('ensemble_id',e);
   for(final p in m){p['readiness']=ready.where((r)=>r['user_id']==p['user_id']).firstOrNull;p['default_part']=prefs.where((r)=>r['user_id']==p['user_id']).firstOrNull?['default_part'];}
   final i=await db.from('invites').select('code,display_name,email,instruments,expires_at,member_type').eq('ensemble_id',e);
-  final state=await db.from('performance_state').select('active,song_id,title,category,performance_name,next_song_id,next_title').eq('ensemble_id',e).maybeSingle();
+  final state=await db.from('performance_state').select('active,song_id,title,category,performance_name,next_song_id,next_title,shared_page,command_id').eq('ensemble_id',e).maybeSingle();
   if(!mounted||ensemble!=e||db.auth.currentUser?.id!=uid)return;
   setState((){songs=List<Map<String,dynamic>>.from(s);parts=p;members=List<Map<String,dynamic>>.from(m);invites=List<Map<String,dynamic>>.from(i);performance=state;});
  }
@@ -105,16 +107,18 @@ class _DirectorScreenState extends State<DirectorScreen>{
   if(!mounted)return;
   await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:Text('${p['title']} · ${p['instrument']}')),body:PdfViewer.data(bytes,sourceName:p['id'] as String,params:musicViewerParams))));
  }
- Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false,String? name}) async{
+ Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false,String? name,bool shared=false}) async{
   if(!canCall)throw StateError('Only directors can call songs.');
+  if(shared&&(song==null||sharedScore(songParts(song['id'] as String))==null))throw StateError('Upload the common full score as instrument All before launching synchronized score mode.');
   final fresh=await db.from('performance_state').select('sync_version,performance_name').eq('ensemble_id',selected).maybeSingle();
   final command=newCommandId();
-  final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?);
-  final result=await db.rpc('publish_scotty_state',params:state.rpcArgs());
+  final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?,page:shared?1:null);
+  final result=await db.rpc('publish_scotty_state_v2',params:state.rpcArgs());
   final row=result is List?result.first:result;
   if(row is! Map||row['command_id']!=command)throw StateError('Another director changed the performance. Refresh and retry.');
   await detail();status(song==null?(active?'Waiting for a piece':'Performance ended'):'Called ${song['title']}');
-  if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
+  if(preview&&song!=null&&shared){await openSharedScore(sharedScore(songParts(song['id'] as String))!,command,1);}
+  else if(preview&&song!=null){final ps=songParts(song['id'] as String);if(ps.isNotEmpty)await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));}
  }
  bool readyPack(Map<String,dynamic> p){
   final r=p['readiness'];if(r is! Map)return false;
@@ -151,13 +155,23 @@ class _DirectorScreenState extends State<DirectorScreen>{
   final state=await db.from('performance_state').select('active,next_song_id').eq('ensemble_id',selected).single();
   if(state['active']!=true||state['next_song_id']==null)throw StateError('Queue a song first.');
   final song=songs.firstWhere((s)=>s['id']==state['next_song_id']);
-  await call(song,preview:true);
+  await call(song,preview:true,shared:sharedLaunch);
  }
  Future<void> currentScore() async{
+  await detail();
   final id=performance?['song_id'];if(id==null)return;
   final ps=songParts(id as String);
   if(ps.isEmpty)throw StateError('No PDF for this song.');
+  final page=(performance?['shared_page'] as num?)?.toInt();
+  if(page!=null){final score=sharedScore(ps);if(score==null)throw StateError('Shared score unavailable.');await openSharedScore(score,performance!['command_id'] as String,page);return;}
   await viewPart(ps.firstWhere((p)=>['score','director','full score'].contains((p['instrument'] as String).toLowerCase()),orElse:()=>ps.firstWhere((p)=>p['instrument']=='All',orElse:()=>ps.first)));
+ }
+ Future<void> openSharedScore(Map<String,dynamic> p,String command,int page) async{
+  final e=selected,uid=db.auth.currentUser?.id;
+  final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String);
+  if(!mounted||uid!=db.auth.currentUser?.id||e!=selected)return;
+  await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>_OnlineSharedScore(db:db,ensemble:e,command:command,initialPage:page,bytes:bytes,part:p)));
+  if(mounted)await detail();
  }
  Future<void> editSong(Map<String,dynamic> s) async{
   await activeGuard(s['id'] as String);
@@ -259,6 +273,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
      SegmentedButton<int>(segments:[if(canCall)const ButtonSegment(value:0,label:Text('Live'),icon:Icon(Icons.sensors)),const ButtonSegment(value:1,label:Text('Library'),icon:Icon(Icons.library_music)),const ButtonSegment(value:2,label:Text('Players'),icon:Icon(Icons.groups))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
      if(tab==0)...[
       Text(performance?['active']==true?'${performance?['performance_name']} · Now playing: ${performance?['title']??'waiting for a piece'}':'Performance stopped'),
+      if(performance?['shared_page']!=null)Text('Synchronized score · Page ${performance!['shared_page']}'),
+      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Synchronized score'),subtitle:const Text('Launch the shared All PDF and turn every player’s page.'),value:sharedLaunch,onChanged:busy?null:(v)=>setState(()=>sharedLaunch=v)),
       Text('Up next: ${performance?['next_title']??'—'}'),
       Text('${members.where(readyPack).length}/${members.length} report downloaded music · ${members.where(followingNow).length} following online recently'),
       FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:Icon(Platform.isIOS?Icons.wifi:Icons.bluetooth),label:Text(Platform.isIOS?'Open hybrid performance / local Wi-Fi':'Open hybrid performance / Bluetooth relay')),
@@ -284,4 +300,65 @@ class _DirectorScreenState extends State<DirectorScreen>{
    ],
   ])));
  }
+}
+
+/// Online-only director view. Conditional writes cannot turn a newer song.
+class _OnlineSharedScore extends StatefulWidget{
+ final SupabaseClient db;
+ final String ensemble,command;
+ final int initialPage;
+ final Uint8List bytes;
+ final Map<String,dynamic> part;
+ const _OnlineSharedScore({required this.db,required this.ensemble,required this.command,required this.initialPage,required this.bytes,required this.part});
+ @override State<_OnlineSharedScore> createState()=>_OnlineSharedScoreState();
+}
+class _OnlineSharedScoreState extends State<_OnlineSharedScore>{
+ late int page=widget.initialPage;
+ late final String? account=widget.db.auth.currentUser?.id;
+ bool busy=false,ended=false,immersive=false;
+ String error='';
+ int revision=0;
+ Timer? poll;
+ RealtimeChannel? channel;
+ bool get allowed=>mounted&&account!=null&&widget.db.auth.currentUser?.id==account;
+ @override void initState(){
+  super.initState();
+  channel=widget.db.channel('scotty-director-score-${widget.command}').onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensemble),callback:(_)=>unawaited(refresh())).subscribe();
+  poll=Timer.periodic(const Duration(seconds:3),(_)=>unawaited(refresh()));unawaited(refresh());
+ }
+ void accept(Map<String,dynamic>? row){
+  if(!mounted)return;
+  final version=(row?['sync_version'] as num?)?.toInt()??0;
+  if(row!=null&&version<revision)return;
+  final p=(row?['shared_page'] as num?)?.toInt();
+  setState((){revision=version;ended=!allowed||row?['command_id']!=widget.command||row?['active']!=true||p==null;if(!ended)page=p!;error='';});
+ }
+ Future<void> refresh() async{
+  if(!allowed){if(mounted)setState(()=>ended=true);return;}
+  if(busy||ended)return;
+  try{final row=await widget.db.from('performance_state').select('active,command_id,shared_page,sync_version').eq('ensemble_id',widget.ensemble).maybeSingle().timeout(const Duration(seconds:4));if(!busy)accept(row);}
+  catch(_){if(mounted&&!busy)setState(()=>error='Connection interrupted. Page turns require a connection.');}
+ }
+ Future<void> turn(int target) async{
+  if(!allowed||busy||ended)return;
+  setState((){busy=true;error='';});
+  try{
+   final row=await widget.db.from('performance_state').update({'shared_page':target}).eq('ensemble_id',widget.ensemble).eq('command_id',widget.command).eq('active',true).eq('shared_page',page).select('active,command_id,shared_page,sync_version').maybeSingle().timeout(const Duration(seconds:5));
+   if(row!=null){accept(row);}else if(mounted){setState(()=>error='The performance changed. Refreshing…');}
+  }catch(_){if(mounted)setState(()=>error='Page turn not confirmed. Reconnecting…');}
+  finally{if(mounted){setState(()=>busy=false);unawaited(refresh());}}
+ }
+ @override void dispose(){poll?.cancel();final c=channel;if(c!=null)unawaited(widget.db.removeChannel(c));super.dispose();}
+ @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
+  appBar:immersive?null:AppBar(title:Text(widget.part['title'] as String),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),
+  body:SafeArea(child:Column(children:[
+   if(!immersive)const Text('Synchronized score · Tap left or right edge to turn pages'),
+   if(error.isNotEmpty)Text(error,textAlign:TextAlign.center),
+   if(busy)const LinearProgressIndicator(minHeight:2),
+   Expanded(child:ended?const Center(child:Text('This synchronized score is no longer active. Return to Performance.')):Stack(children:[
+    Positioned.fill(child:SharedScoreViewer(documentRef:PdfDocumentRefData(widget.bytes,sourceName:'shared-${widget.part['id']}'),page:page,onTurn:busy?null:turn)),
+    if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
+   ])),
+  ])),
+ ));
 }

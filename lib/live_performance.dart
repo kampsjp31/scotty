@@ -26,6 +26,8 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   Future<void> loadPack() async{try{final packs=await readOfflinePacks(signedInUser:accountId);if(!allowed)return;pack=packs.where((p)=>p.ensembleId==widget.ensembleId&&!p.director).firstOrNull;}catch(_){}}
   Future<void> presence(bool following) async{if(accountId==null)return;try{await db.from('player_readiness').upsert({'ensemble_id':widget.ensembleId,'user_id':accountId,'following':following},onConflict:'ensemble_id,user_id').timeout(const Duration(seconds:3));}catch(_){}}
   int generation=0;
+  int? sharedPage;
+  int pageRevision=0;
   String? commandId, title, partLabel, currentPartId, defaultInstrument, assignmentKey, overrideInstrument, overrideCommand;
   List<Map<String,dynamic>> availableParts=[];
   String message='Connecting to director…';
@@ -46,7 +48,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     channel=db.channel('scotty-live-'+widget.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString())
       .onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,
         filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensembleId),
-        callback:(_){if(foreground)unawaited(sync());})
+        callback:(event){if(foreground){final row=event.newRecord;final v=(row['sync_version'] as num?)?.toInt()??0;final p=(row['shared_page'] as num?)?.toInt();if(allowed&&!manual&&sharedPage!=null&&row['command_id']==commandId&&p!=null&&v>pageRevision){setState((){sharedPage=p;pageRevision=v;});}unawaited(sync());}})
       .subscribe();
     timer=Timer.periodic(const Duration(seconds:4),(_){if(foreground)unawaited(sync());});
     unawaited(loadPack());unawaited(sync());
@@ -59,7 +61,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   void reset(String text){
     generation++;
     cache.clear();cacheBytes=0;
-    if(mounted)setState((){pdf=null;title=null;partLabel=null;currentPartId=null;commandId=null;assignmentKey=null;defaultInstrument=null;overrideInstrument=null;overrideCommand=null;availableParts=[];message=text;online=false;});
+    if(mounted)setState((){pdf=null;title=null;partLabel=null;currentPartId=null;commandId=null;sharedPage=null;pageRevision=0;assignmentKey=null;defaultInstrument=null;overrideInstrument=null;overrideCommand=null;availableParts=[];message=text;online=false;});
   }
   @override
   void dispose(){
@@ -80,11 +82,11 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       final instruments=List<String>.from(membership['instruments'] as List);
       final preference=await db.from('player_preferences').select('default_part').eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle();
       if(!allowed)return;
-      defaultInstrument=preference?['default_part'] as String? ?? instruments.first;
-      final key=[...instruments,defaultInstrument!].join('\u001f');
+      defaultInstrument=preference?['default_part'] as String? ?? instruments.firstOrNull;
+      final key=[...instruments,defaultInstrument??''].join('\u001f');
       final changed=assignmentKey!=key;
       if(changed){assignmentKey=key;cache.clear();cacheBytes=0;}
-      final state=await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_title')
+      final state=await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_title,shared_page,sync_version')
         .eq('ensemble_id',widget.ensembleId).maybeSingle();
       if(!allowed)return;
       if(!online||nextTitle!=state?['next_title']||performanceName!=state?['performance_name'])setState((){online=true;nextTitle=state?['next_title'] as String?;performanceName=state?['performance_name'] as String?;});
@@ -93,20 +95,25 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(state==null || state['active']!=true || state['title']==null){
         if(commandId!=state?['command_id'] || title!=null || message.startsWith('Connecting')){
           generation++;
-          setState((){commandId=state?['command_id'] as String?;title=null;partLabel=null;currentPartId=null;availableParts=[];pdf=null;
+          setState((){commandId=state?['command_id'] as String?;sharedPage=null;pageRevision=0;title=null;partLabel=null;currentPartId=null;availableParts=[];pdf=null;
             message=state?['active']==true?'Waiting for the director to select a piece.':'Waiting for the director to start a performance.';});
         }
         return;
       }
       final id=state['command_id'] as String;
-      if(id==commandId&&!changed)return;
+      final page=(state['shared_page'] as num?)?.toInt();
+      final revision=(state['sync_version'] as num?)?.toInt()??0;
+      if(id==commandId&&!changed&&(page==null)==(sharedPage==null)){
+       if(revision>=pageRevision){pageRevision=revision;if(page!=sharedPage)setState(()=>sharedPage=page);}
+       return;
+      }
       if(overrideCommand!=id||changed){overrideInstrument=null;overrideCommand=null;}
       final token=++generation;
       final selected=state['title'] as String;
       final songId=state['song_id'] as String?;
       if(songId==null){setState(()=>message='The director needs to call a song again.');return;}
-      setState((){commandId=id;availableParts=[];message='Loading '+selected+'…';});
-      unawaited(loadPart(token,songId,instruments,selected));
+      setState((){if(page!=null||sharedPage!=null){pdf=null;currentPartId=null;title=null;}commandId=id;sharedPage=page;pageRevision=revision;availableParts=[];message='Loading '+selected+'…';});
+      unawaited(loadPart(token,songId,instruments,selected,shared:page!=null));
     }catch(_){
       if(mounted)setState((){online=false;if(pdf==null)message='Connection interrupted. Scotty will retry automatically.';});
     }finally{
@@ -114,13 +121,19 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(checkAgain && mounted && foreground){checkAgain=false;unawaited(sync());}
     }
   }
-  Future<void> loadPart(int token,String songId,List<String> instruments,String selected) async {
+  Future<void> loadPart(int token,String songId,List<String> instruments,String selected,{bool shared=false}) async {
     try{
       List<Map<String,dynamic>> rows;
       try{rows=List<Map<String,dynamic>>.from(await db.from('parts').select('id,title,instrument,object_path')
         .eq('ensemble_id',widget.ensembleId).eq('song_id',songId).order('id').timeout(const Duration(seconds:5)));}
       catch(_){if(pack?.valid!=true)rethrow;rows=pack!.parts.where((p)=>p['song_id']==songId).toList();}
       if(!allowed || token!=generation)return;
+      if(shared){
+       final score=sharedScore(rows);
+       if(score==null){setState(()=>message='Shared score not available. Ask your director to upload an All PDF and refresh your music.');return;}
+       await displayPart(token,score,selectedTitle:selected);
+       return;
+      }
       // The server enforces section access; do not restrict the authorized rows to the director's exact chair assignments.
       final exact=[...rows.where((p)=>p['instrument']!='All'&&p['instrument']!='Score')];
       exact.sort((a,b){final ai=instruments.indexOf(a['instrument'] as String),bi=instruments.indexOf(b['instrument'] as String);if(ai>=0||bi>=0){if(ai<0)return 1;if(bi<0)return -1;return ai.compareTo(bi);}return (a['instrument'] as String).compareTo(b['instrument'] as String);});
@@ -153,7 +166,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     }catch(_){if(allowed && token==generation)setState(()=>message='Could not load this part. Tap Retry or wait for the next selection.');}
   }
   void choosePart(String? id){
-    if(id==null||!allowed)return;
+    if(id==null||!allowed||(!manual&&sharedPage!=null))return;
     final part=availableParts.firstWhere((p)=>p['id']==id);
     overrideInstrument=part['instrument'] as String;overrideCommand=commandId;
     final token=++generation;
@@ -171,7 +184,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     if(opts.isEmpty)return;
     final selected=opts.firstWhere((p)=>p['instrument']==(defaultInstrument??pack!.defaultPart),orElse:()=>opts.first);
     final token=++generation;
-    setState((){manual=true;manualSong=picked['song_id'] as String;availableParts=opts;});
+    setState((){manual=true;sharedPage=null;pageRevision=0;manualSong=picked['song_id'] as String;availableParts=opts;});
     unawaited(presence(false));await displayPart(token,selected);
   }
   void resumeFollowing(){generation++;setState((){manual=false;manualSong=null;commandId=null;});unawaited(sync());}
@@ -188,12 +201,12 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     ]),
     body:SafeArea(child:Column(children:[
       if(!immersive)Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
-        Expanded(child:Text(manual?'Manual selection':online?(nextTitle==null?'Following director':'Up next: $nextTitle'):'Offline · last music retained',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
+        Expanded(child:Text(manual?'Manual selection':online?(sharedPage!=null?'Following director’s page':nextTitle==null?'Following director':'Up next: $nextTitle'):'Offline · last music retained',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
         if(availableParts.isNotEmpty)PopupMenuButton<String>(tooltip:'Switch part',child:Padding(padding:const EdgeInsets.all(5),child:Text((partLabel??'Part')+' ▾',style:Theme.of(context).textTheme.bodySmall)),onSelected:choosePart,itemBuilder:(_)=>availableParts.map((p)=>PopupMenuItem(value:p['id'] as String,child:Text((p['instrument'] as String)+(p['instrument']==defaultInstrument?' (default)':'')))).toList()),
       ])),
       if(!immersive&&message.isNotEmpty&&pdf!=null)Text(message,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
       Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-       Positioned.fill(child:pdf==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message.isEmpty?'Waiting for a piece':message,textAlign:TextAlign.center),TextButton(onPressed:manualSelect,child:const Text('Choose downloaded music')),TextButton(onPressed:retry,child:const Text('Retry'))]))):PdfViewer.data(pdf!,key:ValueKey('${manualSong??commandId}-$currentPartId-${box.maxWidth>box.maxHeight}'),sourceName:currentPartId!,params:musicViewerParams)),
+       Positioned.fill(child:pdf==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message.isEmpty?'Waiting for a piece':message,textAlign:TextAlign.center),TextButton(onPressed:manualSelect,child:const Text('Choose downloaded music')),TextButton(onPressed:retry,child:const Text('Retry'))]))):!manual&&sharedPage!=null?SharedScoreViewer(key:ValueKey('$commandId-$currentPartId'),documentRef:PdfDocumentRefData(pdf!,sourceName:'shared-$currentPartId'),page:sharedPage!):PdfViewer.data(pdf!,key:ValueKey('${manualSong??commandId}-$currentPartId-${box.maxWidth>box.maxHeight}'),sourceName:currentPartId!,params:musicViewerParams)),
        if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
       ]))),
     ])),
