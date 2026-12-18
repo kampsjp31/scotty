@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -68,12 +69,24 @@ class DevicePairingsScreen extends StatefulWidget{
 }
 class _DevicePairingsScreenState extends State<DevicePairingsScreen>{
  List<Map<String,dynamic>> devices=[],codes=[];
- bool busy=false;
- @override void initState(){super.initState();run(load);}
+ bool busy=false, polling=false;
+ int loadEpoch=0;
+ Timer? timer;
+ late final account=widget.db.auth.currentUser?.id;
+ @override void initState(){super.initState();run(load);timer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(poll()));}
+ @override void dispose(){timer?.cancel();super.dispose();}
+ Future<void> poll() async{
+  if(!mounted||busy||polling||ModalRoute.of(context)?.isCurrent!=true||
+    WidgetsBinding.instance.lifecycleState!=AppLifecycleState.resumed)return;
+  polling=true;
+  try{await load();}catch(_){}finally{polling=false;}
+ }
  Future<void> load() async{
+  if(account==null||widget.db.auth.currentUser?.id!=account)return;
+  final token=++loadEpoch;
   final d=await widget.db.from('memberships').select('user_id,display_name,instruments,device_mode').eq('ensemble_id',widget.ensemble).not('device_mode','is',null);
   final c=await widget.db.from('device_pairings').select().eq('ensemble_id',widget.ensemble);
-  if(mounted)setState((){devices=List<Map<String,dynamic>>.from(d);codes=List<Map<String,dynamic>>.from(c);});
+  if(mounted&&token==loadEpoch&&widget.db.auth.currentUser?.id==account)setState((){devices=List<Map<String,dynamic>>.from(d);codes=List<Map<String,dynamic>>.from(c);});
  }
  Future<void> run(Future<void> Function() fn) async{if(busy)return;setState(()=>busy=true);try{await fn();}catch(e){if(mounted)await showActionError(context,e);}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> create(String mode) async{
@@ -89,7 +102,7 @@ class _DevicePairingsScreenState extends State<DevicePairingsScreen>{
   await widget.db.from(paired?'memberships':'device_pairings').delete().eq('ensemble_id',widget.ensemble).eq(paired?'user_id':'code',d[paired?'user_id':'code']);
   await load();
  }
- @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Ensemble devices')),body:ListView(padding:const EdgeInsets.all(16),children:[
+ @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Ensemble devices'),actions:[IconButton(tooltip:'Refresh devices',onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
  if(busy)const LinearProgressIndicator(),
  Wrap(spacing:8,children:[FilledButton(onPressed:busy?null:()=>run(()=>create('fixed')),child:const Text('Pair fixed device')),OutlinedButton(onPressed:busy?null:()=>run(()=>create('loaner')),child:const Text('Pair loaner'))]),
  const Text('Paired devices'),

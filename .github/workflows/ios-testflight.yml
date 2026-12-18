@@ -1,21 +1,23 @@
 name: Scotty iOS — private TestFlight
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       team_id:
         description: Apple Developer Team ID (10 characters)
         type: string
         required: true
+        default: HY8NTQ6BDY
       bundle_id:
         description: Registered explicit iOS bundle ID
         type: string
         required: true
         default: com.scottyapp.scotty
       build_number:
-        description: Unique Apple build number (increase on each upload)
+        description: Unique Apple build number (leave blank to generate automatically)
         type: string
-        required: true
-        default: '13'
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -23,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   testflight:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-ios]'))
     runs-on: macos-15
     timeout-minutes: 45
     environment: ios-testflight
@@ -42,11 +44,20 @@ jobs:
         run: |
           flutter analyze --no-fatal-infos
           flutter test
+      - name: Choose a unique Apple build number
+        id: version
+        env:
+          REQUESTED_BUILD: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          number="${REQUESTED_BUILD:-$((100 + GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))}"
+          [[ "$number" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "Choose a unique build number between 1 and 9999."; exit 1; }
+          echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: Sign, verify, and upload privately to App Store Connect
         env:
-          APPLE_TEAM_ID: ${{ inputs.team_id }}
-          APPLE_BUNDLE_ID: ${{ inputs.bundle_id }}
-          APPLE_BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_TEAM_ID: ${{ inputs.team_id || 'HY8NTQ6BDY' }}
+          APPLE_BUNDLE_ID: ${{ inputs.bundle_id || 'com.scottyapp.scotty' }}
+          APPLE_BUILD_NUMBER: ${{ steps.version.outputs.number }}
           IOS_DISTRIBUTION_P12_B64: ${{ secrets.IOS_DISTRIBUTION_P12_B64 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_APPSTORE_PROFILE_B64: ${{ secrets.IOS_APPSTORE_PROFILE_B64 }}

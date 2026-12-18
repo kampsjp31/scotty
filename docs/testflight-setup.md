@@ -1,6 +1,6 @@
-# Scotty 0.5.3.2 — private iPhone and iPad TestFlight
+# Scotty — private iPhone and iPad TestFlight
 
-This is the same native Flutter app and production Supabase backend used by Android. The TestFlight marketing version is `0.5.3` (Apple's three-component version format), and the in-app version remains 0.5.3.2. The Apple build number is separate. The release workflow uploads a signed binary directly to App Store Connect: it never publishes an IPA or signing credentials as a public release or GitHub artifact.
+This is the same native Flutter app and production Supabase backend used by Android. The TestFlight marketing version comes from pubspec.yaml (currently 0.6.1). The Apple build number is separate. The release workflow uploads a signed binary directly to App Store Connect: it never publishes an IPA or signing credentials as a public release or GitHub artifact.
 
 ## One-time setup by the Apple account holder
 
@@ -48,3 +48,6 @@ Run one line at a time, then paste its clipboard value only into the correspondi
 - Test real mixed Android/iOS ensembles in both director directions, including setlist order, next-piece launch, and synchronized page turns.
 - Test downloaded music and the signed local Wi-Fi fallback in both directions; deny and retry local network permission.
 - Existing Android extended Bluetooth advertising uses a service-data payload that iOS cannot advertise with CoreBluetooth's peripheral API. The iOS pilot therefore uses cloud and local Wi-Fi; **Bluetooth-only parity requires a redesigned, physically tested cross-platform transport**. Do not expand to v0.6 UI work or describe complete transport parity until that work has passed real-device tests.
+
+## Coordinated releases (0.6.1 and later)
+A trusted main-branch commit containing `[publish-ios]` automatically triggers the signed upload after shared tests; manually running the workflow still works. Team and bundle IDs are prefilled, and a blank build number is generated from the workflow run and attempt. Add the processed build to the existing TestFlight groups and submit for beta review if required. No TestFlight invitation or signing setup must be recreated.

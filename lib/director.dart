@@ -1,5 +1,6 @@
 import 'action_feedback.dart';
 import 'director_tools.dart';
+import 'ensemble_picker.dart';
 import 'help.dart';
 import 'edit_fields.dart';
 import 'hybrid.dart';
@@ -25,6 +26,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
  List<Map<String,dynamic>> ensembles=[],songs=[],parts=[],members=[],invites=[];
  Map<String,dynamic>? performance;
  String? ensemble;
+ Map<String,String> logos={};
+ bool ensembleGrid=true;
  String message='',query='';
  bool sharedLaunch=false;
  bool busy=false,approved=false,accountDirector=false,administrator=false,grid=false,owner=false;
@@ -35,7 +38,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
  int tab=0,gridPage=0;
  @override void initState(){
   super.initState();
-  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){thumbnails.clear();setState((){ensembles=[];songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;approved=false;administrator=false;owner=false;setlists=[];});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
+  auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){thumbnails.clear();setState((){ensembles=[];logos={};songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;approved=false;administrator=false;owner=false;setlists=[];});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
   unawaited(run(load));
  }
  @override void dispose(){auth?.cancel();super.dispose();}
@@ -58,11 +61,14 @@ class _DirectorScreenState extends State<DirectorScreen>{
   for(final e in available){final type=co.where((m)=>m['ensemble_id']==e['id']).firstOrNull?['member_type'];if(role!=null&&(e['owner_id']==uid||type=='director'))rows.add({...e,'manage_role':'director'});else if(type=='staff')rows.add({...e,'manage_role':'staff'});}
   if(!mounted||db.auth.currentUser?.id!=uid)return;
   final view=await readThumbnailPreference('director',uid);
+  final selectedBefore=await readSelectedEnsemble(uid);
+  final images=await readEnsembleLogos(db);
+  final ensembleView=await readEnsembleGrid(uid);
   if(!mounted||db.auth.currentUser?.id!=uid)return;
   setState((){grid=view;owner=role?['is_owner']==true;accountDirector=role!=null;administrator=role?['role']=='administrator';approved=role!=null||rows.isNotEmpty;});
   if(!approved){status('Director or staff authorization required.');return;}
   if(!mounted||db.auth.currentUser?.id!=uid)return;
-  setState((){ensembles=List<Map<String,dynamic>>.from(rows);if(!ensembles.any((e)=>e['id']==ensemble))ensemble=ensembles.isEmpty?null:ensembles.first['id'] as String;if(!canCall&&tab==0)tab=1;});
+  setState((){ensembles=List<Map<String,dynamic>>.from(rows);logos=images;ensembleGrid=ensembleView;ensemble=chooseEnsemble(ensembles,ensemble??selectedBefore);if(!canCall&&tab==0)tab=1;});
   await detail();
  }
  Future<void> detail() async{
@@ -103,7 +109,31 @@ class _DirectorScreenState extends State<DirectorScreen>{
  }
  Future<void> create() async{
   final f=await fields('Create ensemble',['Ensemble name'],[''],limits:[120]);if(f==null||f.first.isEmpty)return;
-  final e=await db.from('ensembles').insert({'name':f.first}).select('id').single();ensemble=e['id'] as String;await load();
+  final e=await db.from('ensembles').insert({'name':f.first}).select('id').single();ensemble=e['id'] as String;final uid=db.auth.currentUser?.id;if(uid!=null)await saveSelectedEnsemble(uid,ensemble!);await load();
+ }
+ Future<void> chooseDirectorEnsemble(String id) async{
+  final uid=db.auth.currentUser?.id;
+  if(uid==null)return;
+  setState((){ensemble=id;songs=[];parts=[];members=[];invites=[];performance=null;setlists=[];query='';gridPage=0;thumbnails.clear();if(!canCall&&tab==0)tab=1;});
+  await saveSelectedEnsemble(uid,id);
+  await detail();
+ }
+ Future<void> uploadLogo() async{
+  if(!canCall)return;
+  final id=selected,uid=db.auth.currentUser?.id;
+  const types=XTypeGroup(label:'PNG or JPEG',extensions:['png','jpg','jpeg'],mimeTypes:['image/png','image/jpeg'],uniformTypeIdentifiers:['public.png','public.jpeg']);
+  final file=await openFile(acceptedTypeGroups:[types]);if(file==null)return;
+  if(await file.length()>maxLogoFileBytes)throw StateError('Choose a PNG or JPEG under 8 MB.');
+  final encoded=await normalizeEnsembleLogo(await file.readAsBytes());
+  if(!mounted||uid!=db.auth.currentUser?.id||ensemble!=id)return;
+  await db.from('ensemble_logos').upsert({'ensemble_id':id,'png_base64':encoded},onConflict:'ensemble_id').select('ensemble_id').single();
+  if(mounted){setState(()=>logos[id]=encoded);status('Ensemble logo updated.');}
+ }
+ Future<void> removeLogo() async{
+  if(!canCall||!await confirm('Remove ensemble logo?','The ensemble will display its initials instead.'))return;
+  final id=selected;
+  await db.from('ensemble_logos').delete().eq('ensemble_id',id).select('ensemble_id').single();
+  if(mounted){setState(()=>logos.remove(id));status('Ensemble logo removed.');}
  }
  Future<void> activeGuard(String id) async{
   final p=await db.from('performance_state').select('active,song_id,next_song_id,upcoming').eq('ensemble_id',selected).maybeSingle();
@@ -279,10 +309,16 @@ class _DirectorScreenState extends State<DirectorScreen>{
    if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(message)),
    if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
    if(db.auth.currentUser!=null&&approved)...[
-    DropdownButton<String>(isExpanded:true,value:ensemble,items:ensembles.map((e)=>DropdownMenuItem(value:e['id'] as String,child:Text(e['name'] as String))).toList(),hint:const Text('Choose ensemble'),onChanged:busy?null:(v){setState((){ensemble=v;if(!canCall&&tab==0)tab=1;});unawaited(run(detail));}),
-    if(accountDirector)OutlinedButton(onPressed:busy?null:()=>run(create),child:const Text('Create ensemble')),
+    EnsemblePicker(ensembles:ensembles,logos:logos,selected:ensemble,grid:ensembleGrid,
+      onSelect:busy?null:(id)=>unawaited(run(()=>chooseDirectorEnsemble(id))),
+      onLayout:(v){setState(()=>ensembleGrid=v);unawaited(saveEnsembleGrid(db.auth.currentUser!.id,v));}),
+    Wrap(spacing:8,runSpacing:4,children:[
+      if(accountDirector)OutlinedButton.icon(onPressed:busy?null:()=>run(create),icon:const Icon(Icons.add),label:const Text('Create ensemble')),
+      if(canCall)OutlinedButton.icon(onPressed:busy?null:()=>run(uploadLogo),icon:const Icon(Icons.image_outlined),label:Text(logos.containsKey(ensemble)?'Change logo':'Upload logo')),
+      if(canCall&&logos.containsKey(ensemble))TextButton(onPressed:busy?null:()=>run(removeLogo),child:const Text('Remove logo')),
+    ]),
     if(ensemble!=null)...[
-     SegmentedButton<int>(segments:[if(canCall)const ButtonSegment(value:0,label:Text('Performance'),icon:Icon(Icons.sensors)),const ButtonSegment(value:1,label:Text('Library'),icon:Icon(Icons.library_music)),const ButtonSegment(value:2,label:Text('Players'),icon:Icon(Icons.groups))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
+     SegmentedButton<int>(segments:[if(canCall)const ButtonSegment(value:0,label:Text('Performance')),const ButtonSegment(value:1,label:Text('Library')),const ButtonSegment(value:2,label:Text('Players'))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
      if(tab==0)...[
       Card(child:ListTile(title:const Text('NOW PLAYING'),subtitle:Text(performance?['active']==true?'${performance?['title']??'Waiting for a piece'}':'Performance stopped',style:Theme.of(context).textTheme.headlineSmall))),
       if(performance?['shared_page']!=null)Text('Synchronized score · Page ${performance!['shared_page']}'),

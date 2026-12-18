@@ -90,8 +90,8 @@ printf '%s\n' "$ASC_API_PRIVATE_KEY" > "$work/upload-key.p8"
 unset IOS_DISTRIBUTION_P12_B64 IOS_DISTRIBUTION_P12_PASSWORD IOS_APPSTORE_PROFILE_B64 ASC_API_PRIVATE_KEY
 # CocoaPods includes xcodeproj on hosted macOS runners.
 ruby scripts/configure_ios_signing.rb
-# Keep the existing public feature version and increment the Apple build number.
-flutter build ipa --release --build-name=0.5.3 --build-number="$APPLE_BUILD_NUMBER" --export-options-plist="$work/ExportOptions.plist"
+# Use the shared app version in pubspec.yaml and the unique Apple build number.
+flutter build ipa --release --build-number="$APPLE_BUILD_NUMBER" --export-options-plist="$work/ExportOptions.plist"
 shopt -s nullglob
 ipas=(build/ios/ipa/*.ipa)
 [[ "${#ipas[@]}" == 1 ]] || { echo "Expected exactly one signed IPA." >&2; exit 1; }
