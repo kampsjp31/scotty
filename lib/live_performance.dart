@@ -22,9 +22,18 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   bool checking=false, checkAgain=false, foreground=true, online=false, manual=false, immersive=false;
   OfflinePack? pack;
   String? nextTitle,performanceName,manualSong;
-  DateTime? lastPresence;
+  DateTime? lastPresence,lastAuthorization;
+  List<String> authorizedInstruments=[];
+  bool loadingPart=false;
+  PdfDocumentRef? documentRef;
   Future<void> loadPack() async{try{final packs=await readOfflinePacks(signedInUser:accountId);if(!allowed)return;pack=packs.where((p)=>p.ensembleId==widget.ensembleId&&!p.director).firstOrNull;}catch(_){}}
-  Future<void> presence(bool following) async{if(accountId==null)return;try{await db.from('player_readiness').upsert({'ensemble_id':widget.ensembleId,'user_id':accountId,'following':following},onConflict:'ensemble_id,user_id').timeout(const Duration(seconds:3));}catch(_){}}
+  Future<void> presenceTail=Future<void>.value();
+  Future<void> presence(bool following){
+   presenceTail=presenceTail.then((_)async{
+    if(accountId==null||db.auth.currentUser?.id!=accountId||(following&&(!mounted||!foreground||manual)))return;
+    try{await db.from('player_readiness').upsert({'ensemble_id':widget.ensembleId,'user_id':accountId,'following':following},onConflict:'ensemble_id,user_id').timeout(const Duration(seconds:3));}catch(_){}
+   });return presenceTail;
+  }
   int generation=0;
   int? sharedPage;
   int pageRevision=0;
@@ -48,20 +57,20 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     channel=db.channel('scotty-live-'+widget.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString())
       .onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,
         filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensembleId),
-        callback:(event){if(foreground){final row=event.newRecord;final v=(row['sync_version'] as num?)?.toInt()??0;final p=(row['shared_page'] as num?)?.toInt();if(allowed&&!manual&&sharedPage!=null&&row['command_id']==commandId&&p!=null&&v>pageRevision){setState((){sharedPage=p;pageRevision=v;});}unawaited(sync());}})
-      .subscribe();
-    timer=Timer.periodic(const Duration(seconds:4),(_){if(foreground)unawaited(sync());});
+        callback:(event){if(foreground){final row=event.newRecord;final v=(row['sync_version'] as num?)?.toInt()??0;final p=(row['shared_page'] as num?)?.toInt();if(allowed&&!manual&&sharedPage!=null&&row['active']==true&&row['command_id']==commandId&&p!=null&&v>pageRevision){setState((){sharedPage=p;pageRevision=v;online=true;});}unawaited(sync());}})
+      .subscribe((status,error){if(status==RealtimeSubscribeStatus.subscribed&&foreground)unawaited(sync());});
+    timer=Timer.periodic(const Duration(seconds:3),(_){if(foreground)unawaited(sync());});
     unawaited(loadPack());unawaited(sync());
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     foreground=state==AppLifecycleState.resumed;
-    if(foreground)unawaited(sync());
+    if(foreground){lastPresence=null;lastAuthorization=null;unawaited(sync());}else{unawaited(presence(false));}
   }
   void reset(String text){
-    generation++;
+    generation++;loadingPart=false;lastAuthorization=null;
     cache.clear();cacheBytes=0;
-    if(mounted)setState((){pdf=null;title=null;partLabel=null;currentPartId=null;commandId=null;sharedPage=null;pageRevision=0;assignmentKey=null;defaultInstrument=null;overrideInstrument=null;overrideCommand=null;availableParts=[];message=text;online=false;});
+    if(mounted)setState((){pdf=null;documentRef=null;title=null;partLabel=null;currentPartId=null;commandId=null;sharedPage=null;pageRevision=0;assignmentKey=null;defaultInstrument=null;overrideInstrument=null;overrideCommand=null;availableParts=[];message=text;online=false;});
   }
   @override
   void dispose(){
@@ -71,31 +80,37 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     unawaited(presence(false));cache.clear();super.dispose();
   }
   Future<void> sync() async {
+    if(!foreground)return;
     if(!allowed){if(mounted)reset('Sign in again to follow a performance.');return;}
     if(checking){checkAgain=true;return;}
     checking=true;
     try{
-      final membership=await db.from('memberships').select('instruments')
-        .eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle();
-      if(!allowed)return;
-      if(membership==null){reset('You no longer have access to this ensemble.');return;}
-      final instruments=List<String>.from(membership['instruments'] as List);
-      final preference=await db.from('player_preferences').select('default_part').eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle();
-      if(!allowed)return;
-      defaultInstrument=preference?['default_part'] as String? ?? instruments.firstOrNull;
-      final key=[...instruments,defaultInstrument??''].join('\u001f');
-      final changed=assignmentKey!=key;
-      if(changed){assignmentKey=key;cache.clear();cacheBytes=0;}
+      bool changed=false;
+      if(lastAuthorization==null||DateTime.now().difference(lastAuthorization!).inSeconds>=20){
+       final membership=await db.from('memberships').select('instruments')
+        .eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle().timeout(const Duration(seconds:4));
+       if(!allowed)return;
+       if(membership==null){reset('You no longer have access to this ensemble.');return;}
+       authorizedInstruments=List<String>.from(membership['instruments'] as List);
+       final preference=await db.from('player_preferences').select('default_part').eq('ensemble_id',widget.ensembleId).eq('user_id',accountId!).maybeSingle().timeout(const Duration(seconds:4));
+       if(!allowed)return;
+       defaultInstrument=preference?['default_part'] as String? ?? authorizedInstruments.firstOrNull;
+       final key=[...authorizedInstruments,defaultInstrument??''].join('\u001f');
+       changed=assignmentKey!=key;
+       if(changed){assignmentKey=key;cache.clear();cacheBytes=0;}
+       lastAuthorization=DateTime.now();
+      }
+      final instruments=authorizedInstruments;
       final state=await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_title,shared_page,sync_version')
-        .eq('ensemble_id',widget.ensembleId).maybeSingle();
+        .eq('ensemble_id',widget.ensembleId).maybeSingle().timeout(const Duration(seconds:4));
       if(!allowed)return;
       if(!online||nextTitle!=state?['next_title']||performanceName!=state?['performance_name'])setState((){online=true;nextTitle=state?['next_title'] as String?;performanceName=state?['performance_name'] as String?;});
-      if(lastPresence==null||DateTime.now().difference(lastPresence!).inSeconds>=15){lastPresence=DateTime.now();unawaited(presence(!manual));}
+      if(foreground&&(lastPresence==null||DateTime.now().difference(lastPresence!).inSeconds>=12)){lastPresence=DateTime.now();unawaited(presence(!manual));}
       if(manual)return;
       if(state==null || state['active']!=true || state['title']==null){
         if(commandId!=state?['command_id'] || title!=null || message.startsWith('Connecting')){
           generation++;
-          setState((){commandId=state?['command_id'] as String?;sharedPage=null;pageRevision=0;title=null;partLabel=null;currentPartId=null;availableParts=[];pdf=null;
+          setState((){commandId=state?['command_id'] as String?;sharedPage=null;pageRevision=0;title=null;partLabel=null;currentPartId=null;availableParts=[];pdf=null;documentRef=null;
             message=state?['active']==true?'Waiting for the director to select a piece.':'Waiting for the director to start a performance.';});
         }
         return;
@@ -103,7 +118,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       final id=state['command_id'] as String;
       final page=(state['shared_page'] as num?)?.toInt();
       final revision=(state['sync_version'] as num?)?.toInt()??0;
-      if(id==commandId&&!changed&&(page==null)==(sharedPage==null)){
+      if(id==commandId&&!changed&&(page==null)==(sharedPage==null)&&!(!loadingPart&&message.startsWith('Could not'))){
        if(revision>=pageRevision){pageRevision=revision;if(page!=sharedPage)setState(()=>sharedPage=page);}
        return;
       }
@@ -112,8 +127,9 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       final selected=state['title'] as String;
       final songId=state['song_id'] as String?;
       if(songId==null){setState(()=>message='The director needs to call a song again.');return;}
-      setState((){if(page!=null||sharedPage!=null){pdf=null;currentPartId=null;title=null;}commandId=id;sharedPage=page;pageRevision=revision;availableParts=[];message='Loading '+selected+'…';});
-      unawaited(loadPart(token,songId,instruments,selected,synchronized:page!=null));
+      setState((){if(page!=null||sharedPage!=null){pdf=null;documentRef=null;currentPartId=null;title=null;}commandId=id;sharedPage=page;pageRevision=revision;availableParts=[];message='Loading '+selected+'…';});
+      loadingPart=true;
+      unawaited(loadPart(token,songId,instruments,selected,synchronized:page!=null).whenComplete((){if(token==generation)loadingPart=false;}));
     }catch(_){
       if(mounted)setState((){online=false;if(pdf==null)message='Connection interrupted. Scotty will retry automatically.';});
     }finally{
@@ -162,7 +178,8 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
         }
         cache[id]=bytes;cacheBytes+=bytes.lengthInBytes;
       }
-      setState((){pdf=bytes;title=selectedTitle??part['title'] as String? ?? title;currentPartId=id;partLabel=part['instrument'] as String;message='';});
+      final ready=bytes;
+      setState((){pdf=ready;documentRef=PdfDocumentRefData(ready,sourceName:'part-$id');title=selectedTitle??part['title'] as String? ?? title;currentPartId=id;partLabel=part['instrument'] as String;message='';});
     }catch(_){if(allowed && token==generation)setState(()=>message='Could not load this part. Tap Retry or wait for the next selection.');}
   }
   void choosePart(String? id){
@@ -173,7 +190,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     setState(()=>message='Loading your part…');
     unawaited(displayPart(token,part));
   }
-  void retry(){if(!allowed)return;generation++;setState((){commandId=null;message='Connecting to director…';});unawaited(sync());}
+  void retry(){if(!allowed)return;generation++;loadingPart=false;setState((){commandId=null;message='Connecting to director…';});unawaited(sync());}
   Future<void> manualSelect() async{
     await loadPack();if(!allowed)return;
     if(pack?.valid!=true){setState(()=>message='No downloaded pack. Prepare music while online.');return;}
@@ -191,7 +208,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   @override
   Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
     appBar:immersive?null:AppBar(toolbarHeight:42,title:Text(title??widget.ensembleName,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
-      Icon(online?Icons.cloud_done:Icons.cloud_off,size:18,color:online?Colors.green:Colors.orange),
+      Tooltip(message:online?'Connected to internet performance':'Reconnecting · last music retained',child:Icon(online?Icons.cloud_done:Icons.cloud_off,size:18,color:online?Colors.green:Colors.orange)),
       PopupMenuButton<String>(onSelected:(v){if(v=='manual')unawaited(manualSelect());else if(v=='follow')resumeFollowing();else if(v=='full')setState(()=>immersive=true);else retry();},itemBuilder:(_)=>[
        const PopupMenuItem(value:'manual',child:Text('Choose music manually')),
        if(manual)const PopupMenuItem(value:'follow',child:Text('Resume following director')),
@@ -201,12 +218,12 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     ]),
     body:SafeArea(child:Column(children:[
       if(!immersive)Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
-        Expanded(child:Text(manual?'Manual selection':online?(sharedPage!=null?'Following director’s page':nextTitle==null?'Following director':'Up next: $nextTitle'):'Offline · last music retained',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
+        Expanded(child:Text(manual?'Manual selection':online?(sharedPage!=null?'Following director’s page':nextTitle==null?'Following director':'Up next: $nextTitle'):'Reconnecting · last music retained',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
         if(availableParts.isNotEmpty)PopupMenuButton<String>(tooltip:'Switch part',child:Padding(padding:const EdgeInsets.all(5),child:Text((partLabel??'Part')+' ▾',style:Theme.of(context).textTheme.bodySmall)),onSelected:choosePart,itemBuilder:(_)=>availableParts.map((p)=>PopupMenuItem(value:p['id'] as String,child:Text((p['instrument'] as String)+(p['instrument']==defaultInstrument?' (default)':'')))).toList()),
       ])),
       if(!immersive&&message.isNotEmpty&&pdf!=null)Text(message,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
       Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-       Positioned.fill(child:pdf==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message.isEmpty?'Waiting for a piece':message,textAlign:TextAlign.center),TextButton(onPressed:manualSelect,child:const Text('Choose downloaded music')),TextButton(onPressed:retry,child:const Text('Retry'))]))):!manual&&sharedPage!=null?SharedScoreViewer(key:ValueKey('$commandId-$currentPartId'),documentRef:PdfDocumentRefData(pdf!,sourceName:'shared-$currentPartId'),page:sharedPage!):MusicReader(key:ValueKey('${manualSong??commandId}-$currentPartId'),documentRef:PdfDocumentRefData(pdf!,sourceName:currentPartId!))),
+       Positioned.fill(child:pdf==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message.isEmpty?'Waiting for a piece':message,textAlign:TextAlign.center),TextButton(onPressed:manualSelect,child:const Text('Choose downloaded music')),TextButton(onPressed:retry,child:const Text('Retry'))]))):!manual&&sharedPage!=null?SharedScoreViewer(key:ValueKey('$commandId-$currentPartId'),documentRef:documentRef!,page:sharedPage!):MusicReader(key:ValueKey('${manualSong??commandId}-$currentPartId'),documentRef:documentRef!)),
        if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
       ]))),
     ])),

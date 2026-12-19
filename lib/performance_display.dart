@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,8 +21,15 @@ int pageForTap({required int page,required int count,required double x,required 
  return page;
 }
 
-/// A full, fixed PDF page, with no independent scrolling in follow mode.
-/// Keep the adjacent pages rendered locally for responsive page turns.
+/// Desired pages in priority order; at most four raster images per score.
+List<int> preparedPageNumbers(int page,int count)=>[
+ if(page>=1&&page<=count)page,
+ if(page+1<=count)page+1,
+ if(page>1)page-1,
+ if(page+2<=count)page+2,
+];
+
+/// A full, fixed PDF page, with a bounded, eagerly rendered local page cache.
 class SharedScoreViewer extends StatelessWidget {
  final PdfDocumentRef documentRef;
  final int page;
@@ -32,7 +41,6 @@ class SharedScoreViewer extends StatelessWidget {
    if(document==null)return const Center(child:CircularProgressIndicator());
    final count=document.pages.length;
    if(page<1||page>count)return const Center(child:Text('This score does not contain the requested page. Refresh your music.'));
-   final pages=[if(page>1)page-1,page,if(page<count)page+1];
    return Column(children:[
     Expanded(child:LayoutBuilder(builder:(context,box)=>GestureDetector(
      behavior:HitTestBehavior.translucent,
@@ -40,12 +48,7 @@ class SharedScoreViewer extends StatelessWidget {
       final target=pageForTap(page:page,count:count,x:event.localPosition.dx,width:box.maxWidth);
       if(target!=page)onTurn!(target);
      },
-     child:Stack(fit:StackFit.expand,children:[
-      // Keep adjacent page widgets mounted without reopening the PDF.
-      for(final n in pages)Offstage(key:ValueKey(n),offstage:n!=page,child:InteractiveViewer(
-       minScale:1,maxScale:5,
-       child:PdfPageView(document:document,pageNumber:n,decoration:const BoxDecoration(color:Colors.white)))),
-     ]),
+     child:_PreparedScore(document:document,page:page),
     ))),
     Row(mainAxisAlignment:MainAxisAlignment.center,children:[
      if(onTurn!=null)IconButton(visualDensity:VisualDensity.compact,tooltip:'Previous page',onPressed:page>1?()=>onTurn!(page-1):null,icon:const Icon(Icons.chevron_left)),
@@ -56,6 +59,61 @@ class SharedScoreViewer extends StatelessWidget {
   },
   errorBuilder:(context,error,stack)=>const Center(child:Text('Could not open this PDF. Refresh your music.')),
  );
+}
+class _PreparedScore extends StatefulWidget{
+ final PdfDocument document;
+ final int page;
+ const _PreparedScore({required this.document,required this.page});
+ @override State<_PreparedScore> createState()=>_PreparedScoreState();
+}
+class _PreparedScoreState extends State<_PreparedScore>{
+ final images=<int,ui.Image>{};
+ final failed=<int>{};
+ int generation=0;
+ bool rendering=false;
+ List<int> get wanted=>preparedPageNumbers(widget.page,widget.document.pages.length);
+ @override void initState(){super.initState();unawaited(prepare());}
+ @override void didUpdateWidget(covariant _PreparedScore old){
+  super.didUpdateWidget(old);
+  if(!identical(old.document,widget.document)){
+   generation++;for(final image in images.values)image.dispose();images.clear();failed.clear();
+  }
+  final keep=wanted.toSet();
+  for(final n in images.keys.where((n)=>!keep.contains(n)).toList()){images.remove(n)?.dispose();}
+  failed.removeWhere((n)=>!keep.contains(n));
+  unawaited(prepare());
+ }
+ Future<void> prepare() async{
+  if(rendering||!mounted)return;
+  rendering=true;
+  try{
+   while(mounted){
+    final n=wanted.where((n)=>!images.containsKey(n)&&!failed.contains(n)).firstOrNull;
+    if(n==null)break;
+    final doc=widget.document,token=generation;
+    ui.Image? image;
+    try{
+     final p=doc.pages[n-1];
+     // Full-resolution raster, capped to bound memory on phones and tablets.
+     final longest=math.max(p.width,p.height);
+     final scale=2400/longest;
+     final w=math.max(1,(p.width*scale).round()),h=math.max(1,(p.height*scale).round());
+     final raw=await p.render(width:w,height:h,fullWidth:w.toDouble(),fullHeight:h.toDouble());
+     if(raw!=null){try{image=await raw.createImage();}finally{raw.dispose();}}
+    }catch(_){}
+    if(!mounted||token!=generation||!wanted.contains(n)){image?.dispose();continue;}
+    if(image==null){setState(()=>failed.add(n));}else{final ready=image;setState(()=>images[n]=ready);}
+   }
+  }finally{rendering=false;}
+ }
+ @override void dispose(){generation++;for(final image in images.values)image.dispose();images.clear();super.dispose();}
+ @override Widget build(BuildContext context){
+  final image=images[widget.page];
+  return InteractiveViewer(key:ValueKey(widget.page),minScale:1,maxScale:5,child:
+   image!=null?SizedBox.expand(child:RawImage(image:image,fit:BoxFit.contain,filterQuality:FilterQuality.medium)):
+   failed.contains(widget.page)?PdfPageView(document:widget.document,pageNumber:widget.page,decoration:const BoxDecoration(color:Colors.white)):
+   const Center(child:CircularProgressIndicator()));
+ }
 }
 /// Same single-page viewer for practice and individually assigned live parts.
 class MusicReader extends StatefulWidget {

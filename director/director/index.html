@@ -20,10 +20,10 @@
 <div id="ensembleLogoControls" class="ensemble-logo-controls" hidden><label>Logo <input id="ensembleLogoFile" type="file" accept="image/png,image/jpeg"></label><button id="uploadEnsembleLogo">Upload / change logo</button><button id="removeEnsembleLogo" hidden>Remove logo</button></div>
 <details id="newEnsemble"><summary>Create ensemble</summary><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button></details></section>
 <nav class="navtabs" aria-label="Director views"><button id="tabLive" aria-selected="true">Performance</button><button id="tabLibrary" aria-selected="false">Library</button><button id="tabPlayers" aria-selected="false">Players</button><button id="tabUpload" aria-selected="false">Upload</button></nav><section id="liveSection" style="border:2px solid #526581"><h2>Scotty Live — Performance</h2>
-<p>Students open their ensemble and tap Follow live performance. Call any piece to send its matching part to every following device. Students turn their own pages in individual-part mode. For synchronized full-score page turns, upload the shared PDF as All and enable Synchronized score.</p>
+<p>Students with Scotty open see a live performance notice and can tap Join performance. Call any piece to send its matching part to every following device. Students turn their own pages in individual-part mode. For synchronized full-score page turns, upload the shared PDF as All and enable Synchronized score.</p>
 <p id="liveStatus" role="status" aria-live="polite">Choose an ensemble.</p>
 <label>Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label><button id="liveStart">Start / wait for piece</button> <button id="liveStop">End performance</button>
-<p id="readinessSummary" role="status"></p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared Android device and enable the desired transport. The website can continue queuing and launching songs.</p><h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button>
+<p id="connectionStatus" role="status"></p><p id="readinessSummary" role="status"></p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared Android device and enable the desired transport. The website can continue queuing and launching songs.</p><h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button>
 <details id="setlistPanel"><summary>Setlists and upcoming queue</summary><div id="upcomingList"></div><button id="editUpcoming">Edit upcoming order</button><label>Saved setlist <select id="savedSetlist"><option value="">New setlist</option></select></label><button id="newSetlist">New</button> <button id="editSetlist">Edit</button> <button id="loadSetlist">Load into queue</button> <button id="deleteSetlist">Delete setlist</button>
 <dialog id="setlistDialog" style="max-width:90vw;width:550px;background:#1e293b;color:#e5edf8;border:1px solid #526581;border-radius:12px"><form method="dialog"><h3 id="setlistHeading">Edit order</h3><label id="setlistNameLabel">Name <input id="setlistName" maxlength="120"></label><label>Add piece <select id="setlistSong"></select></label><label><input id="setlistShared" type="checkbox"> Synchronized score</label><button type="button" id="addSetlistPiece">Append piece</button><div id="setlistEntries" style="max-height:45vh;overflow:auto"></div><p id="setlistError" role="alert"></p><button type="button" id="saveSetlist">Save</button> <button>Cancel</button></form></dialog></details><label><input type="checkbox" id="sharedLaunch"> Synchronized score for next piece</label><h3>Find next tune</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
 <div id="liveSongs"></div>
@@ -45,6 +45,7 @@
 <pre id="bulkResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section></div></main>
 <script type="module">
 import {parseName,suggestInstrument,groupSuggestions,titleKey} from '../import-parser.mjs';
+import {PageTurnQueue,isNewerState,pagesToPrepare} from '../live-sync.mjs';
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.89.0';
 const db=createClient('https://juxbjkgyitqimwqswbxj.supabase.co','sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt',{auth:{persistSession:true,storage:window.sessionStorage,storageKey:'scotty-director-auth-v1',flowType:'pkce',detectSessionInUrl:true}});
 const $=id=>document.getElementById(id), val=id=>$(id).value.trim(), msg=s=>{$('msg').textContent=s;$('msg').style.cssText=s?'position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:20;max-width:90vw;padding:12px;background:#263750;border-radius:8px;box-shadow:0 4px 12px #0008':'';};
@@ -56,16 +57,55 @@ function row(root,text,action,fn){const p=document.createElement('p');p.textCont
 function selected(){const e=val('ensemble');if(!e)throw Error('Create or select an ensemble first.');return e;}
 
 let liveCatalog=[], liveMembers=[], liveState=null, liveEnsemble='', previewUrl=null, previewEpoch=0;
-let pdfDoc=null,pdfPage=1,pdfCache=new Map(),drawEpoch=0;
+let pdfDoc=null,pdfPage=1,pdfCache=new Map(),drawEpoch=0,pageQueue=null,liveChannel=null,livePolling=false;
 let pdfjsPromise;
 function pdfjs(){return pdfjsPromise??=import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs').then(m=>{m.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';return m;});}
-function cachedPage(n){if(n<1||n>pdfDoc.numPages)return null;if(!pdfCache.has(n)){const doc=pdfDoc;pdfCache.set(n,(async()=>{const page=await doc.getPage(n),viewport=page.getViewport({scale:Math.min(2,1800/page.getViewport({scale:1}).width)}),canvas=document.createElement('canvas');canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;return canvas;})());}return pdfCache.get(n);}
-async function drawPage(n){if(!pdfDoc||n<1||n>pdfDoc.numPages)return;const ticket=++drawEpoch;pdfPage=n;const canvas=await cachedPage(n);if(ticket!==drawEpoch||!pdfDoc)return;const target=$('liveCanvas');target.width=canvas.width;target.height=canvas.height;target.getContext('2d').drawImage(canvas,0,0);$('pageIndicator').textContent='Page '+n+' / '+pdfDoc.numPages;for(const adjacent of [n-1,n+1])cachedPage(adjacent)?.catch(()=>{});for(const key of pdfCache.keys())if(Math.abs(key-n)>2)pdfCache.delete(key);}
-async function turnPage(delta){if(!pdfDoc||!liveState?.active)return;const n=pdfPage+delta;if(n<1||n>pdfDoc.numPages||n>65535)return;const previous=pdfPage,command=liveState.command_id;await drawPage(n);if(liveState.shared_page==null)return;try{const next=check(await db.from('performance_state').update({shared_page:n}).eq('ensemble_id',selected()).eq('command_id',command).eq('active',true).eq('shared_page',previous).select('*').maybeSingle());if(!next)throw Error('Performance changed. Refresh the score.');liveState=next;renderLiveState();}catch(e){await drawPage(previous);throw e;}}
+function cachedPage(n){
+ if(!pdfDoc||n<1||n>pdfDoc.numPages)return null;
+ if(!pdfCache.has(n)){
+  const doc=pdfDoc,cache=pdfCache;
+  const promise=(async()=>{const page=await doc.getPage(n),base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(3,2400/Math.max(base.width,base.height))}),canvas=document.createElement('canvas');canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;return canvas;})();
+  cache.set(n,promise);void promise.catch(()=>{if(cache.get(n)===promise)cache.delete(n);});
+ }
+ return pdfCache.get(n);
+}
+async function drawPage(n){
+ if(!pdfDoc||n<1||n>pdfDoc.numPages)return;
+ const ticket=++drawEpoch,doc=pdfDoc;pdfPage=n;
+ try{
+  const canvas=await cachedPage(n);if(ticket!==drawEpoch||pdfDoc!==doc)return;
+  const target=$('liveCanvas');target.width=canvas.width;target.height=canvas.height;target.getContext('2d').drawImage(canvas,0,0);
+  $('pageIndicator').textContent='Page '+n+' / '+doc.numPages;
+  const wanted=pagesToPrepare(n,doc.numPages);
+  for(const adjacent of wanted.slice(1))cachedPage(adjacent)?.catch(()=>{});
+  for(const key of pdfCache.keys())if(!wanted.includes(key))pdfCache.delete(key);
+ }catch(error){if(ticket===drawEpoch&&pdfDoc===doc)$('livePreviewStatus').textContent='Could not render page. Tap again or reload the PDF.';}
+}
+function turnPage(delta){
+ if(busy||!pdfDoc||!liveState?.active||!canCall())return;
+ const n=pdfPage+delta;if(n<1||n>pdfDoc.numPages||n>65535)return;
+ // Send without waiting for the conductor's own PDF renderer.
+ void drawPage(n);
+ if(liveState.shared_page==null)return;
+ const command=liveState.command_id,e=liveEnsemble,account=user?.id,doc=pdfDoc;
+ if(!pageQueue||!pageQueue.valid()){
+  const queue=new PageTurnQueue({
+   desired:()=>pdfPage,confirmed:()=>liveState?.shared_page,
+   valid:()=>pageQueue===queue&&user?.id===account&&liveEnsemble===e&&val('ensemble')===e&&liveState?.active===true&&liveState.command_id===command&&pdfDoc===doc,
+   send:async(target,previous)=>check(await db.from('performance_state').update({shared_page:target}).eq('ensemble_id',e).eq('command_id',command).eq('active',true).eq('shared_page',previous).select('*').maybeSingle()),
+   accept:row=>{liveState=row;renderPageStatus();$('connectionStatus').textContent='Connected · page confirmed';},
+   failed:error=>{ $('connectionStatus').textContent='Page turn not confirmed · reconnecting';msg(error.message||String(error));if(liveState?.shared_page!=null)void drawPage(liveState.shared_page); }
+  });pageQueue=queue;
+ }
+ void pageQueue.flush();
+}
+function renderPageStatus(){
+ $('liveStatus').textContent=(!liveState?.active?'Performance not started':liveState.title?'LIVE · '+liveState.title+' · '+liveState.category:'LIVE · Waiting for next piece')+(liveState?.active?' · '+liveState.performance_name:'')+(liveState?.shared_page!=null?' · Synchronized score · Page '+liveState.shared_page:'');
+}
 
 const samePiece=(p,g)=>p.song_id===g.song_id;
 function resetPreview(){
-  previewEpoch++;
+  previewEpoch++;pageQueue=null;
   drawEpoch++;if(pdfDoc)void pdfDoc.destroy();pdfDoc=null;pdfCache=new Map();$('reader').hidden=true;
   $('livePdfLink').removeAttribute('href');$('livePdfLink').hidden=true;
   if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
@@ -73,7 +113,7 @@ function resetPreview(){
 }
 function clearLive(){
   savedSets=[];$('upcomingList').replaceChildren();$('savedSetlist').replaceChildren(new Option('Choose setlist',''));
-  liveCatalog=[];liveMembers=[];liveState=null;liveEnsemble='';resetPreview();
+  if(liveChannel){void db.removeChannel(liveChannel);liveChannel=null;}liveCatalog=[];liveMembers=[];liveState=null;liveEnsemble='';resetPreview();$('connectionStatus').textContent='';
   $('liveSongs').replaceChildren();$('liveStatus').textContent='Choose an ensemble.';$('livePreviewArea').hidden=true;
 }
 function renderLiveSongs(){
@@ -98,11 +138,9 @@ function renderLiveSongs(){
   if(!$('liveSongs').childElementCount){$('liveSongs').textContent='No matching uploaded pieces.';}
 }
 function renderLiveState(){
-  $('liveStatus').textContent=!liveState?.active?'Performance not started':liveState.title?'LIVE · '+liveState.title+' · '+liveState.category:'LIVE · Waiting for next piece';
+  renderPageStatus();
   $('queuedTitle').textContent='Up next: '+(liveState?.next_title||'—');renderUpcoming();
   if(liveState?.performance_name&&document.activeElement!==$('performanceName'))$('performanceName').value=liveState.performance_name;
-  $('liveStatus').textContent+=(liveState?.active?' · '+liveState.performance_name:'');
-  if(liveState?.shared_page!=null)$('liveStatus').textContent+=' · Synchronized score · Page '+liveState.shared_page;
   $('liveStatus').style.color=liveState?.active?'#87e5ad':'';
   const current=liveState?.active&&liveState.title?liveCatalog.filter(p=>samePiece(p,liveState)):[];
   const select=$('livePreviewPart'),old=select.value;select.replaceChildren();
@@ -117,7 +155,8 @@ async function loadLive(e,catalog,members){
   const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title,shared_page,upcoming,sync_version').eq('ensemble_id',e).maybeSingle());
   if(val('ensemble')!==e)return;
   const changed=liveEnsemble!==e||liveState?.command_id!==state?.command_id;if(changed)resetPreview();
-  liveEnsemble=e;liveCatalog=catalog;liveMembers=members;liveState=state;await fetchSetlists();renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();
+  if(liveEnsemble!==e||!liveChannel){if(liveChannel)void db.removeChannel(liveChannel);liveChannel=db.channel('scotty-web-'+e+'-'+Date.now()).on('postgres_changes',{event:'*',schema:'public',table:'performance_state',filter:'ensemble_id=eq.'+e},()=>{if(liveEnsemble===e)void refreshLive();}).subscribe(status=>{if(status==='SUBSCRIBED'&&liveEnsemble===e)void refreshLive();});}
+  liveEnsemble=e;liveCatalog=catalog;liveMembers=members;liveState=state;$('connectionStatus').textContent='Connected';await fetchSetlists();renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();
 }
 async function previewLive(){
   const p=liveCatalog.find(p=>p.id===val('livePreviewPart'));
@@ -169,7 +208,7 @@ bind('clearNext',()=>queueLive(null));
 bind('liveStart',async()=>{if(liveState?.active&&liveState.title&&!confirm('Clear the current piece and wait?'))return;await writeLive(true);msg('Performance started.');});
 bind('liveStop',async()=>{if(!confirm('End this ensemble performance?'))return;await writeLive(false);msg('Performance ended.');});
 bind('livePreviewButton',previewLive);
-bind('prevPage',()=>turnPage(-1));bind('nextPage',()=>turnPage(1));$('liveCanvas').onclick=event=>{const r=$('liveCanvas').getBoundingClientRect(),x=(event.clientX-r.left)/r.width;if(x<.25||x>.75)void run(()=>turnPage(x<.25?-1:1));};
+$('prevPage').onclick=()=>turnPage(-1);$('nextPage').onclick=()=>turnPage(1);$('liveCanvas').onclick=event=>{const r=$('liveCanvas').getBoundingClientRect(),x=(event.clientX-r.left)/r.width;if(x<.25||x>.75)turnPage(x<.25?-1:1);};
 $('livePreviewPart').onchange=()=>run(previewLive);
 $('liveSearch').oninput=renderLiveSongs;
 window.addEventListener('pagehide',()=>{if(previewUrl)URL.revokeObjectURL(previewUrl);});
@@ -621,16 +660,29 @@ setInterval(async()=>{if(pollingDevices||busy||!user||$('workspace').hidden||$('
  const e=val('ensemble'),account=user.id;pollingDevices=true;
  try{const rows=check(await db.from('memberships').select('user_id,display_name,device_mode,instruments').eq('ensemble_id',e).not('device_mode','is',null));if(!busy&&user?.id===account&&val('ensemble')===e)await loadDevicePanel(e,rows);}catch(_){}finally{pollingDevices=false;}
 },5000);
-// Read shared performance changes without resetting an open score on queue updates.
-setInterval(async()=>{if(busy||!user||$('workspace').hidden||!liveEnsemble||$('liveSection').hidden)return;const e=liveEnsemble;
- try{const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title,shared_page,upcoming,sync_version').eq('ensemble_id',e).maybeSingle());
- if(busy||!user||liveEnsemble!==e)return;
- const changed=state?.command_id!==liveState?.command_id,metadata=state?.next_song_id!==liveState?.next_song_id||state?.performance_name!==liveState?.performance_name||state?.shared_page!==liveState?.shared_page||state?.sync_version!==liveState?.sync_version;
- if(changed||metadata){if(changed)resetPreview();liveState=state;renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();else if(state?.shared_page!=null&&pdfDoc&&state.shared_page!==pdfPage)await drawPage(state.shared_page);}
- const readiness=check(await db.from('player_readiness').select('*').eq('ensemble_id',e));if(liveEnsemble!==e||busy)return;
- for(const m of liveMembers)m.readiness=readiness.find(r=>r.user_id===m.user_id)||null;renderReadiness(liveMembers);
- }catch(_){}
-},4000);
+// Realtime wakes this poll immediately; a periodic poll recovers missed events.
+async function refreshLive(){
+ if(livePolling||busy||pageQueue?.running||!user||$('workspace').hidden||!liveEnsemble||$('liveSection').hidden||document.hidden)return;
+ const e=liveEnsemble,account=user.id;livePolling=true;
+ try{
+  const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title,shared_page,upcoming,sync_version').eq('ensemble_id',e).maybeSingle());
+  if(busy||pageQueue?.running||user?.id!==account||liveEnsemble!==e)return;
+  if(state==null||isNewerState(state,liveState)){
+   const changed=state?.command_id!==liveState?.command_id;
+   const pageOnly=!changed&&state?.active===liveState?.active&&state?.title===liveState?.title&&state?.next_title===liveState?.next_title&&state?.performance_name===liveState?.performance_name&&JSON.stringify(state?.upcoming)===JSON.stringify(liveState?.upcoming);
+   if(changed)resetPreview();liveState=state;
+   if(pageOnly)renderPageStatus();else renderLiveState();
+   if(changed&&state?.active&&state.song_id)await previewLive();else if(state?.shared_page!=null&&pdfDoc&&state.shared_page!==pdfPage)await drawPage(state.shared_page);
+  }
+  $('connectionStatus').textContent='Connected';
+  const readiness=check(await db.from('player_readiness').select('*').eq('ensemble_id',e));
+  if(liveEnsemble!==e||user?.id!==account||busy)return;
+  for(const m of liveMembers)m.readiness=readiness.find(r=>r.user_id===m.user_id)||null;renderReadiness(liveMembers);
+ }catch(_){if(liveEnsemble===e&&user?.id===account)$('connectionStatus').textContent='Connection interrupted · retrying';}
+ finally{livePolling=false;}
+}
+setInterval(()=>void refreshLive(),3000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshLive();});
 run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
 </script></html>
 

@@ -1,6 +1,7 @@
 import 'action_feedback.dart';
 import 'dart:async';
 import 'live_performance.dart';
+import 'performance_status.dart';
 import 'offline.dart';
 import 'ensemble_picker.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +13,8 @@ const scottyCallback='com.scottyapp.scotty://login-callback';
 bool scottyCloudReady=false;
 
 class CloudScreen extends StatefulWidget {
-  const CloudScreen({super.key});
+  final bool active;
+  const CloudScreen({super.key,this.active=true});
   @override
   CloudScreenState createState()=>CloudScreenState();
 }
@@ -20,7 +22,7 @@ class CloudScreenState extends State<CloudScreen> {
   final email=TextEditingController(), password=TextEditingController(), invite=TextEditingController();
   SupabaseClient get db=>Supabase.instance.client;
   StreamSubscription<AuthState>? authSubscription;
-  bool busy=false, pendingRefresh=false;
+  bool busy=false, pendingRefresh=false, joiningPerformance=false;
   String status='';
   String? selectedEnsemble;
   Map<String,String> logos={};
@@ -174,12 +176,16 @@ class CloudScreenState extends State<CloudScreen> {
   }
   Future<void> follow(Map<String,dynamic> e) async{
     final id=db.auth.currentUser?.id;
-    if(id==null)return;
-    final packs=await readOfflinePacks(signedInUser:id);
-    if(!mounted||db.auth.currentUser?.id!=id)return;
-    final pack=packs.where((p)=>p.ensembleId==e['id']&&!p.director).firstOrNull;
-    if(pack==null){await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String)));return;}
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineLive(pack:pack)));
+    if(id==null||joiningPerformance||!memberships.any((m)=>m['ensemble_id']==e['id']))return;
+    joiningPerformance=true;
+    try{
+      selectEnsemble(e['id'] as String);
+      final packs=await readOfflinePacks(signedInUser:id);
+      if(!mounted||db.auth.currentUser?.id!=id)return;
+      final pack=packs.where((p)=>p.ensembleId==e['id']&&!p.director).firstOrNull;
+      if(pack==null){await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>LivePerformance(ensembleId:e['id'] as String,ensembleName:e['name'] as String)));return;}
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineLive(pack:pack)));
+    }finally{joiningPerformance=false;}
   }
   @override
   Widget build(BuildContext context){
@@ -219,6 +225,7 @@ class CloudScreenState extends State<CloudScreen> {
         Row(children:[Expanded(child:Text('Ensembles',style:theme.textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold))),
           IconButton(tooltip:'Refresh assigned music',onPressed:busy?null:refresh,icon:const Icon(Icons.refresh))]),
         if(busy)const LinearProgressIndicator(),
+        ActivePerformanceNotices(key:ValueKey(user.id),db:db,account:user.id,visible:widget.active,ensembles:ensembles.where((e)=>memberships.any((m)=>m['ensemble_id']==e['id'])).toList(),onJoin:(e)=>unawaited(follow(e))),
         if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(status)),
         if(e!=null)...[
           EnsemblePicker(ensembles:ensembles,logos:logos,selected:selectedEnsemble,grid:ensembleGrid,

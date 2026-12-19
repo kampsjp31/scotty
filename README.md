@@ -26,4 +26,4 @@ Offline packs remain private and account-scoped, valid for 7 days, limited to 3,
 
 The Android Actions workflow analyzes, tests and builds the APK. A [publish-beta] commit publishes only after all steps succeed. Keep the prior release available while testing the new version.
 
-Version 0.6.1 release notes and acceptance checks: [docs/v0.6.1.md](docs/v0.6.1.md).
+Version 0.6.2 release notes and acceptance checks: [docs/v0.6.2.md](docs/v0.6.2.md). Previous release: [v0.6.1](docs/v0.6.1.md).

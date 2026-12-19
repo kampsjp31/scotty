@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check importer
-        run: node --test director/import-parser.test.mjs director/site-routes.test.mjs
+        run: node --test director/import-parser.test.mjs director/site-routes.test.mjs director/live-sync.test.mjs
       - name: Check dashboard module syntax
         run: |
           node --input-type=module -e "import fs from 'node:fs';const html=fs.readFileSync('director/director/index.html','utf8');fs.writeFileSync('/tmp/scotty-dashboard.mjs',html.split('<script type=\"module\">')[1].split('</script>')[0]);"

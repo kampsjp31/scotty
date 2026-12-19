@@ -6,6 +6,7 @@ import 'edit_fields.dart';
 import 'hybrid.dart';
 import 'dart:math';
 import 'performance_display.dart';
+import 'performance_status.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
@@ -36,12 +37,15 @@ class _DirectorScreenState extends State<DirectorScreen>{
  final thumbnails=<String,Future<Uint8List>>{};
  bool get canCall=>ensembles.any((e)=>e['id']==ensemble&&e['manage_role']=='director');
  int tab=0,gridPage=0;
+ Timer? statusTimer;
+ bool statusChecking=false,statusConnected=false;
  @override void initState(){
   super.initState();
   auth=db.auth.onAuthStateChange.listen((event){if(!mounted)return;if(event.event==AuthChangeEvent.signedOut){thumbnails.clear();setState((){ensembles=[];logos={};songs=[];parts=[];members=[];invites=[];ensemble=null;performance=null;approved=false;administrator=false;owner=false;setlists=[];});}else if(event.event==AuthChangeEvent.signedIn&&!busy){unawaited(run(load));}});
   unawaited(run(load));
+  statusTimer=Timer.periodic(const Duration(seconds:4),(_)=>unawaited(refreshPerformanceStatus()));
  }
- @override void dispose(){auth?.cancel();super.dispose();}
+ @override void dispose(){statusTimer?.cancel();auth?.cancel();super.dispose();}
  Future<void> run(Future<void> Function() fn) async{
   if(busy||!mounted)return;
   setState((){busy=true;message='';});
@@ -88,7 +92,27 @@ class _DirectorScreenState extends State<DirectorScreen>{
   final state=await db.from('performance_state').select('active,song_id,title,category,performance_name,next_song_id,next_title,shared_page,command_id,upcoming,sync_version').eq('ensemble_id',e).maybeSingle();
   final lists=canCall?await db.from('setlists').select().eq('ensemble_id',e).order('name'):[];
   if(!mounted||ensemble!=e||db.auth.currentUser?.id!=uid)return;
-  setState((){gridPage=0;thumbnails.clear();setlists=List<Map<String,dynamic>>.from(lists);songs=List<Map<String,dynamic>>.from(s);parts=p;members=List<Map<String,dynamic>>.from(m);invites=List<Map<String,dynamic>>.from(i);performance=state;});
+  setState((){gridPage=0;thumbnails.clear();setlists=List<Map<String,dynamic>>.from(lists);songs=List<Map<String,dynamic>>.from(s);parts=p;members=List<Map<String,dynamic>>.from(m);invites=List<Map<String,dynamic>>.from(i);performance=state;statusConnected=true;});
+ }
+ Future<void> refreshPerformanceStatus() async{
+  final e=ensemble,uid=db.auth.currentUser?.id;
+  if(!mounted||busy||statusChecking||e==null||uid==null||tab!=0||!canCall||ModalRoute.of(context)?.isCurrent!=true)return;
+  statusChecking=true;
+  try{
+   final data=await Future.wait([
+    db.from('performance_state').select(performanceFields).eq('ensemble_id',e).maybeSingle().timeout(const Duration(seconds:4)),
+    db.from('player_readiness').select('*').eq('ensemble_id',e).timeout(const Duration(seconds:4)),
+   ]);
+   if(!mounted||busy||ensemble!=e||db.auth.currentUser?.id!=uid)return;
+   final state=data[0] as Map<String,dynamic>?;
+   final readiness=List<Map<String,dynamic>>.from(data[1] as List);
+   setState((){
+    statusConnected=true;
+    if(state==null||isNewerPerformance(state,performance))performance=state;
+    for(final m in members)m['readiness']=readiness.where((r)=>r['user_id']==m['user_id']).firstOrNull;
+   });
+  }catch(_){if(mounted&&ensemble==e&&db.auth.currentUser?.id==uid)setState(()=>statusConnected=false);}
+  finally{statusChecking=false;}
  }
  Future<List<String>?> fields(String title,List<String> labels,List<String> values,{List<int>? limits}) async{
   if(!mounted)return null;
@@ -162,9 +186,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   return (r['downloaded_count'] as num? ?? 0)>0&&(DateTime.tryParse(r['expires_at'] as String? ?? '')?.isAfter(DateTime.now())??false);
  }
  bool followingNow(Map<String,dynamic> p){
-  final r=p['readiness'];if(r is! Map||r['following']!=true)return false;
-  final seen=DateTime.tryParse(r['last_seen'] as String? ?? '');
-  return seen!=null&&DateTime.now().difference(seen).inSeconds<40;
+  return recentlyFollowing(p['readiness'],DateTime.now());
  }
  Future<void> hybridPerformance() async{
   if(upcoming.length>1)throw StateError('Use the online conductor for a multi-piece setlist. The offline/hybrid conductor supports one queued tune.');
@@ -324,7 +346,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
       if(performance?['shared_page']!=null)Text('Synchronized score · Page ${performance!['shared_page']}'),
       SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Synchronized score'),subtitle:const Text('Launch the shared All PDF and turn every player’s page.'),value:sharedLaunch,onChanged:busy?null:(v)=>setState(()=>sharedLaunch=v)),
       Card(child:ListTile(title:const Text('UP NEXT'),subtitle:Text(performance?['next_title'] as String? ?? '—',style:Theme.of(context).textTheme.titleLarge))),
-      ExpansionTile(title:Text('${members.where(followingNow).length} following · Connection options'),children:[Text('${members.where(readyPack).length}/${members.length} report downloaded music'),FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:Icon(Platform.isIOS?Icons.wifi:Icons.bluetooth),label:Text(Platform.isIOS?'Open hybrid performance / local Wi-Fi':'Open hybrid performance / Bluetooth relay'))]),
+      ExpansionTile(title:Text(statusConnected?'${members.where(followingNow).length} recently following online':'Connection interrupted · last status retained'),subtitle:const Text('Connection options and readiness'),children:[Text('${members.where(readyPack).length}/${members.length} report downloaded music. Offline-only followers cannot be counted here.'),for(final m in members)ListTile(dense:true,leading:Icon(followingNow(m)?Icons.sensors:Icons.sensors_off,color:followingNow(m)?Colors.green:null),title:Text((m['display_name']??m['email']??'Player') as String),subtitle:Text(followingNow(m)?'Recently following online':'Not reporting live status')),FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:Icon(Platform.isIOS?Icons.wifi:Icons.bluetooth),label:Text(Platform.isIOS?'Open hybrid performance / local Wi-Fi':'Open hybrid performance / Bluetooth relay'))]),
       Wrap(spacing:8,children:[FilledButton(onPressed:busy?null:()=>run(startNamed),child:const Text('Start named performance')),OutlinedButton(onPressed:busy?null:()=>run(()=>call(null,active:false)),child:const Text('End'))]),
       Wrap(spacing:8,children:[FilledButton.icon(onPressed:busy||performance?['next_song_id']==null?null:()=>run(launchNext),icon:const Icon(Icons.play_arrow),label:const Text('Launch next tune')),OutlinedButton(onPressed:busy||performance?['song_id']==null?null:()=>run(currentScore),child:const Text('Current score')),TextButton(onPressed:busy||performance?['next_song_id']==null?null:()=>run(()async{if(await confirm('Clear upcoming queue?','Remove all upcoming pieces from this performance?'))await queueSong(null);}),child:const Text('Clear queue'))]),
       OutlinedButton(onPressed:busy||performance?['active']!=true?null:()=>run(()=>editSetlist(live:true)),child:Text('Edit upcoming queue (${upcoming.length})')),
@@ -369,12 +391,22 @@ class _OnlineConductorState extends State<OnlineConductor>{
  PdfDocumentRef? document;
  String? loadedCommand;
  int page=1;
- bool busy=false,loading=false,immersive=false,turning=false;
+ bool busy=false,loading=false,immersive=false,turning=false,connected=false;
+ int followers=0;
+ bool checkingFollowers=false;
  String error='';
  Timer? timer;
  RealtimeChannel? channel;
  bool get allowed=>mounted&&account!=null&&widget.db.auth.currentUser?.id==account;
- @override void initState(){super.initState();channel=widget.db.channel('scotty-conductor-${widget.ensemble}').onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensemble),callback:(_)=>unawaited(refresh())).subscribe();timer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(refresh()));unawaited(refresh());}
+ @override void initState(){super.initState();channel=widget.db.channel('scotty-conductor-${widget.ensemble}').onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensemble),callback:(_)=>unawaited(refresh())).subscribe();timer=Timer.periodic(const Duration(seconds:2),(_){unawaited(refresh());unawaited(refreshFollowers());});unawaited(refresh());unawaited(refreshFollowers());}
+ Future<void> refreshFollowers() async{
+  if(!allowed||checkingFollowers)return;
+  checkingFollowers=true;
+  try{
+   final members=await widget.db.from('player_readiness').select('following,last_seen').eq('ensemble_id',widget.ensemble).timeout(const Duration(seconds:4));
+   if(allowed)setState(()=>followers=members.where((m)=>recentlyFollowing(m,DateTime.now())).length);
+  }catch(_){}finally{checkingFollowers=false;}
+ }
  Future<void> refresh() async{
   if(!allowed||busy||turning||loading)return;
   loading=true;
@@ -390,8 +422,8 @@ class _OnlineConductorState extends State<OnlineConductor>{
     if(!allowed||busy)return;
     document=data==null?null:PdfDocumentRefData(data,sourceName:'conductor-${p!['id']}');loadedCommand=command;
    }
-   if(mounted)setState((){row=next;page=(next?['shared_page'] as num?)?.toInt()??page;error='';});
-  }catch(e){if(mounted)setState(()=>error='Could not refresh performance: $e');}finally{loading=false;}
+   if(mounted)setState((){row=next;page=(next?['shared_page'] as num?)?.toInt()??page;error='';connected=true;});
+  }catch(e){if(mounted)setState((){connected=false;error='Connection interrupted. Retrying automatically.';});}finally{loading=false;}
  }
  Future<void> turn(int target) async{
   if(!allowed||busy||row?['active']!=true)return;
@@ -442,6 +474,7 @@ class _OnlineConductorState extends State<OnlineConductor>{
  }
  @override void dispose(){timer?.cancel();final c=channel;if(c!=null)unawaited(widget.db.removeChannel(c));super.dispose();}
  @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(appBar:immersive?null:AppBar(title:Text(row?['title'] as String? ?? 'Performance'),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),body:SafeArea(child:Column(children:[
+ if(!immersive)Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:Text(connected?'$followers recently following online':'Reconnecting · last music retained',style:Theme.of(context).textTheme.bodySmall)),
  if(!immersive)ListTile(title:Text('Up next: ${row?['next_title']??'—'}'),subtitle:Text(row?['shared_page']!=null?'Synchronized score':'Individual parts'),trailing:FilledButton(onPressed:busy||turning||row?['next_song_id']==null?null:launch,child:const Text('Launch next'))),
  if(!immersive)Wrap(spacing:8,children:[TextButton(onPressed:busy||turning||row?['active']!=true?null:()=>editOrder(),child:const Text('Edit queue')),TextButton(onPressed:busy||turning||row?['next_song_id']==null?null:()=>editOrder(skip:true),child:const Text('Skip next'))]),
  if(error.isNotEmpty)Text(error),

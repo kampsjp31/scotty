@@ -1,6 +1,6 @@
 # Scotty — private iPhone and iPad TestFlight
 
-This is the same native Flutter app and production Supabase backend used by Android. The TestFlight marketing version comes from pubspec.yaml (currently 0.6.1). The Apple build number is separate. The release workflow uploads a signed binary directly to App Store Connect: it never publishes an IPA or signing credentials as a public release or GitHub artifact.
+This is the same native Flutter app and production Supabase backend used by Android. The TestFlight marketing version comes from pubspec.yaml (currently 0.6.2). The Apple build number is separate. The release workflow uploads a signed binary directly to App Store Connect: it never publishes an IPA or signing credentials as a public release or GitHub artifact.
 
 ## One-time setup by the Apple account holder
 
