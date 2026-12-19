@@ -15,6 +15,18 @@ void main(){
   expect(isNewerPerformance({'sync_version':42,'shared_page':4},current),false);
   expect(isNewerPerformance({'sync_version':43,'shared_page':3},current),true);
  });
+ test('fast page events require matching ensemble and command, valid page, and newer revision',(){
+  final row=<String,dynamic>{'ensemble_id':'ensemble-a','command_id':'command-a','active':true,'shared_page':2,'sync_version':43};
+  bool accepts(Map<String,dynamic> r)=>newerSharedPage(r,ensemble:'ensemble-a',command:'command-a',revision:42);
+  expect(accepts(row),true);
+  expect(accepts({...row,'ensemble_id':'ensemble-b'}),false);
+  expect(accepts({...row,'command_id':'old-command'}),false);
+  expect(accepts({...row,'active':false}),false);
+  expect(accepts({...row,'shared_page':0}),false);
+  expect(accepts({...row,'shared_page':65536}),false);
+  expect(accepts({...row,'sync_version':42}),false);
+  expect(accepts({...row,'sync_version':41}),false);
+ });
  test('following status must be recent and explicitly following',(){
   final now=DateTime.utc(2026,12,18,18);
   Map<String,dynamic> row(int seconds,bool following)=>{'last_seen':now.subtract(Duration(seconds:seconds)).toIso8601String(),'following':following};

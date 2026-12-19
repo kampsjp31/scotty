@@ -7,6 +7,15 @@ const performanceFields='ensemble_id,active,title,category,command_id,song_id,pe
 int stateRevision(Map<String,dynamic>? row)=>(row?['sync_version'] as num?)?.toInt()??0;
 bool isNewerPerformance(Map<String,dynamic> incoming, Map<String,dynamic>? current)=>
  current==null||stateRevision(incoming)>stateRevision(current);
+/// Only accept a page update for the currently displayed, synchronized command.
+bool newerSharedPage(Map<String,dynamic> row,{required String ensemble,required String? command,required int revision}){
+ final page=row['shared_page'],version=row['sync_version'];
+ return row['ensemble_id']==ensemble&&row['active']==true&&command!=null&&row['command_id']==command&&page is int&&page>=1&&page<=65535&&version is int&&version>revision;
+}
+RealtimeChannel pageBroadcast(SupabaseClient db,String ensemble,void Function(Map<String,dynamic>) onPage)=>
+ db.channel('scotty-page:$ensemble',opts:const RealtimeChannelConfig(private:true))
+  .onBroadcast(event:'page',callback:(payload){final data=payload['payload'];onPage(Map<String,dynamic>.from(data is Map?data:payload));}).subscribe();
+
 bool recentlyFollowing(dynamic row,DateTime now){
  if(row is! Map||row['following']!=true)return false;
  final seen=DateTime.tryParse(row['last_seen']?.toString()??'');

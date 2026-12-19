@@ -1,3 +1,4 @@
+import 'performance_status.dart';
 import 'hybrid.dart';
 import 'dart:typed_data';
 import 'performance_display.dart';
@@ -284,7 +285,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  bool sharedLaunch=false,shownShared=false;
  bool cloud=false,ble=false,lan=false,cloudBusy=false,radioBusy=false,lanBusy=false,manual=false,immersive=false,blocked=false,foreground=true;
  DateTime? lastBle,lastLan,lastSent,lastCloud,lastPresence,lastAuthorization;
- RealtimeChannel? cloudChannel;
+ RealtimeChannel? cloudChannel,fastPages;
  PdfDocumentRef? scoreRef;
  String? scoreRefPart;
  List<String> codes=[];
@@ -318,10 +319,17 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    final row=event.newRecord;
    if(!pack.director&&lastAuthorization!=null&&DateTime.now().difference(lastAuthorization!).inSeconds<25&&row['sync_version'] is num&&row['command_id'] is String){
     final state=HybridState.fromCloud(pack.ensembleId,row);
-    if(state.newerThan(latest)){accept(state);if(!cloud&&mounted)setState(()=>cloud=true);}
+    if(state.newerThan(latest)){final pageOnly=state.command==latest?.command&&state.page!=null&&latest?.page!=null&&state.active==latest?.active;accept(state);if(!cloud&&mounted)setState(()=>cloud=true);if(pageOnly)return;}
    }
    unawaited(syncCloud());
-  }).subscribe((status,error){if(status==RealtimeSubscribeStatus.subscribed&&foreground)unawaited(syncCloud());});}
+  }).subscribe((status,error){if(status==RealtimeSubscribeStatus.subscribed&&foreground)unawaited(syncCloud());});
+   if(!pack.director)fastPages=pageBroadcast(db!,pack.ensembleId,(row){
+    if(!foreground||!valid||!onlineAccount||manual||latest?.page==null||lastAuthorization==null||DateTime.now().difference(lastAuthorization!).inSeconds>=20)return;
+    if(!newerSharedPage(row,ensemble:pack.ensembleId,command:latest?.command,revision:latest!.version))return;
+    accept(HybridState.fromCloud(pack.ensembleId,row));
+    if(!cloud&&mounted)setState(()=>cloud=true);
+   });
+  }
   WidgetsBinding.instance.addPostFrameCallback((_){if(Platform.isAndroid&&valid&&keys.isNotEmpty)unawaited(enableBluetooth());});
   unawaited(syncCloud());
  }
@@ -496,7 +504,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   if(director){if(latest?.active!=true){setState(()=>message='Start a named performance first.');return;}updateState(active:true,song:latest?.song,next:id);}
   else{setState((){manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
  }
- @override void dispose(){clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
+ @override void dispose(){clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));final fast=fastPages;if(fast!=null&&db!=null)unawaited(db!.removeChannel(fast));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
  @override Widget build(BuildContext context){
   final p=options.where((p)=>p['id']==shownPart).firstOrNull;
   final shared=!manual&&latest?.page!=null&&shownCommand==latest?.command;
@@ -511,7 +519,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     PopupMenuButton<String>(onSelected:(v){
      switch(v){case 'retry':lastCloud=null;lastAuthorization=null;tick();break;case 'ble':unawaited(enableBluetooth());break;case 'lan':unawaited(startLan());break;case 'manual':unawaited(selectSong(director:false));break;case 'follow':setState((){manual=false;if(latest!=null)showSong(latest!.active?latest!.song:null,latest!.command,shared:latest!.page!=null);});unawaited(presence(true));break;case 'full':setState(()=>immersive=true);break;case 'start':unawaited(namePerformance());break;case 'end':updateState(active:false,launch:true);break;}
     },itemBuilder:(_)=>[
-     if(pack.director)const PopupMenuItem(value:'start',child:Text('Start named performance')),
+     if(pack.director)const PopupMenuItem(value:'start',child:Text('Start Performance')),
      if(pack.director)const PopupMenuItem(value:'end',child:Text('End performance')),
      if(Platform.isAndroid)const PopupMenuItem(value:'ble',child:Text('Enable Bluetooth (experimental)')),
      const PopupMenuItem(value:'lan',child:Text('Connect local Wi-Fi')),

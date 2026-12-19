@@ -1,5 +1,6 @@
 import 'offline.dart';
 import 'performance_display.dart';
+import 'performance_status.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -17,7 +18,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   final db=Supabase.instance.client;
   late final String? accountId;
   Timer? timer;
-  RealtimeChannel? channel;
+  RealtimeChannel? channel,fastPages;
   StreamSubscription<AuthState>? authSubscription;
   bool checking=false, checkAgain=false, foreground=true, online=false, manual=false, immersive=false;
   OfflinePack? pack;
@@ -57,10 +58,17 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
     channel=db.channel('scotty-live-'+widget.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString())
       .onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,
         filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:widget.ensembleId),
-        callback:(event){if(foreground){final row=event.newRecord;final v=(row['sync_version'] as num?)?.toInt()??0;final p=(row['shared_page'] as num?)?.toInt();if(allowed&&!manual&&sharedPage!=null&&row['active']==true&&row['command_id']==commandId&&p!=null&&v>pageRevision){setState((){sharedPage=p;pageRevision=v;online=true;});}unawaited(sync());}})
+        callback:(event){if(foreground){if(!applyPage(event.newRecord))unawaited(sync());}})
       .subscribe((status,error){if(status==RealtimeSubscribeStatus.subscribed&&foreground)unawaited(sync());});
+    fastPages=pageBroadcast(db,widget.ensembleId,(row){if(foreground)applyPage(row);});
     timer=Timer.periodic(const Duration(seconds:3),(_){if(foreground)unawaited(sync());});
     unawaited(loadPack());unawaited(sync());
+  }
+  bool applyPage(Map<String,dynamic> row){
+    if(!allowed||manual||sharedPage==null||lastAuthorization==null||DateTime.now().difference(lastAuthorization!).inSeconds>=20)return false;
+    if(!newerSharedPage(row,ensemble:widget.ensembleId,command:commandId,revision:pageRevision))return false;
+    setState((){sharedPage=row['shared_page'] as int;pageRevision=row['sync_version'] as int;online=true;nextTitle=row['next_title'] as String?;performanceName=row['performance_name'] as String?;});
+    return true;
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
@@ -75,7 +83,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   @override
   void dispose(){
     generation++;timer?.cancel();authSubscription?.cancel();
-    final c=channel;if(c!=null)unawaited(db.removeChannel(c));
+    final c=channel;if(c!=null)unawaited(db.removeChannel(c));final fast=fastPages;if(fast!=null)unawaited(db.removeChannel(fast));
     WidgetsBinding.instance.removeObserver(this);
     unawaited(presence(false));cache.clear();super.dispose();
   }
