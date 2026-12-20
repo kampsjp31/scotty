@@ -101,8 +101,9 @@ function cachedPage(n,doc=pdfDoc,cache=pdfCache){
  return cache.get(n);
 }
 async function drawPage(n){
+ const doc=pdfDoc;
  if(!doc||n<1||n>doc.numPages)return;
- const ticket=++drawEpoch,doc=pdfDoc;pdfPage=n;
+ const ticket=++drawEpoch;pdfPage=n;
  try{
   const canvas=await cachedPage(n);if(ticket!==drawEpoch||pdfDoc!==doc)return;
   const target=$('liveCanvas');target.width=canvas.width;target.height=canvas.height;target.getContext('2d').drawImage(canvas,0,0);
