@@ -63,3 +63,35 @@ test('director opens a cached score and draws shared turns in both directions',a
  await context.drawPage(1);
  assert.deepEqual(drawn,[1,2,1]);
 });
+
+test('one performance action follows live status even while waiting for music',async()=>{
+ const html=readFileSync(new URL('./director/index.html',import.meta.url),'utf8');
+ const elements={},$=id=>elements[id]??={};
+ const writes=[];
+ const ctx={$,liveState:null,confirm:()=>false,msg:()=>{},writeLive:async active=>writes.push(active),bind:(id,fn)=>$(id).click=fn};
+ runInNewContext(html.slice(html.indexOf('function renderPageStatus()'),html.indexOf('const samePiece'))+
+   html.slice(html.indexOf("bind('liveStart'"),html.indexOf("bind('livePreviewButton'")),ctx);
+ assert.ok(!html.includes('id="liveStop"'));
+ ctx.renderPageStatus();
+ assert.equal($('liveStart').textContent,'Start Performance');
+ await $('liveStart').click();
+ ctx.liveState={active:true,performance_name:'Concert'};
+ ctx.renderPageStatus();
+ assert.equal($('liveStatus').hidden,false);
+ assert.equal($('liveStart').textContent,'End Performance');
+ assert.equal($('liveNameField').hidden,true);
+ assert.equal($('liveTune').textContent,'Waiting for a piece');
+ await $('liveStart').click();
+ assert.deepEqual(writes,[true]);
+ Object.assign(ctx.liveState,{title:'Track Burn',shared_page:13});
+ ctx.renderPageStatus();
+ assert.match($('liveDetail').textContent,/Page 13/);
+ ctx.confirm=()=>true;
+ await $('liveStart').click();
+ assert.deepEqual(writes,[true,false]);
+ ctx.liveState.active=false;
+ ctx.renderPageStatus();
+ assert.equal($('liveStart').textContent,'Start Performance');
+ assert.equal($('liveStatus').hidden,true);
+ assert.equal($('liveNameField').hidden,false);
+});

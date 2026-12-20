@@ -1,3 +1,4 @@
+import 'director_status.dart';
 import 'fast_cues.dart';
 import 'action_feedback.dart';
 import 'director_tools.dart';
@@ -216,7 +217,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
  Future<void> call(Map<String,dynamic>? song,{bool active=true,bool preview=false,String? name,bool shared=false}) async{
   if(!canCall)throw StateError('Only directors can call songs.');
   if(shared&&(song==null||sharedScore(songParts(song['id'] as String))==null))throw StateError('Upload the common full score as instrument All before launching synchronized score mode.');
-  final fresh=await db.from('performance_state').select('sync_version,performance_name,next_song_id').eq('ensemble_id',selected).maybeSingle();
+  final fresh=await db.from('performance_state').select('sync_version,performance_name,next_song_id,active').eq('ensemble_id',selected).maybeSingle();
+  if(song==null&&(fresh?['active']==true)==active){await reloadPerformance();throw StateError('Performance status changed. Check the current performance.');}
   final command=newCommandId();
   final state=HybridState(ensemble:selected,command:command,name:name??fresh?['performance_name'] as String? ?? 'Performance',active:active,version:max(DateTime.now().millisecondsSinceEpoch,((fresh?['sync_version'] as num?)?.toInt()??0)+1),song:song?['id'] as String?,next:(active&&song!=null)?(fresh?['next_song_id'] as String?):null,page:shared?1:null);
   final result=await db.rpc('publish_scotty_state_v2',params:state.rpcArgs());
@@ -403,13 +405,13 @@ class _DirectorScreenState extends State<DirectorScreen>{
     if(ensemble!=null)...[
      SegmentedButton<int>(segments:[if(canCall)const ButtonSegment(value:0,label:Text('Performance')),const ButtonSegment(value:1,label:Text('Library')),const ButtonSegment(value:2,label:Text('Players'))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
      if(tab==0)...[
-      Card(child:ListTile(title:const Text('NOW PLAYING'),subtitle:Text(performance?['active']==true?'${performance?['title']??'Waiting for a piece'}':'Performance stopped',style:Theme.of(context).textTheme.headlineSmall))),
-      if(performance?['shared_page']!=null)Text('Synchronized score · Page ${performance!['shared_page']}'),
+      if(performance?['active']==true)DirectorStatus(performance!),
+      PerformanceButton(active:performance?['active']==true,enabled:!busy,start:()=>run(startNamed),end:(){
+       if(mounted&&!busy&&performance?['active']==true)unawaited(run(()=>call(null,active:false)));
+      }),
       SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Synchronized score'),subtitle:const Text('Launch the shared All PDF and turn every player’s page.'),value:sharedLaunch,onChanged:busy?null:(v)=>setState(()=>sharedLaunch=v)),
       Card(child:ListTile(title:const Text('UP NEXT'),subtitle:Text(performance?['next_title'] as String? ?? '—',style:Theme.of(context).textTheme.titleLarge))),
       ExpansionTile(title:Text(statusConnected?'${members.where(followingNow).length} recently following online':'Connection interrupted · last status retained'),subtitle:const Text('Connection options and readiness'),children:[Text('${members.where(readyPack).length}/${members.length} report downloaded music. Offline-only followers cannot be counted here.'),for(final m in members)ListTile(dense:true,leading:Icon(followingNow(m)?Icons.sensors:Icons.sensors_off,color:followingNow(m)?Colors.green:null),title:Text((m['display_name']??m['email']??'Player') as String),subtitle:Text(followingNow(m)?'Recently following online':'Not reporting live status')),FilledButton.icon(onPressed:busy?null:()=>run(hybridPerformance),icon:Icon(Platform.isIOS?Icons.wifi:Icons.bluetooth),label:Text(Platform.isIOS?'Open hybrid performance / local Wi-Fi':'Open hybrid performance / Bluetooth relay'))]),
-      if(performance?['active']!=true)FilledButton.icon(style:FilledButton.styleFrom(minimumSize:const Size.fromHeight(56)),onPressed:busy?null:()=>run(startNamed),icon:const Icon(Icons.play_circle_outline),label:const Text('Start Performance',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)))
-      else Wrap(spacing:8,children:[OutlinedButton(onPressed:busy?null:()=>run(startNamed),child:const Text('Start new performance')),OutlinedButton(onPressed:busy?null:()=>run(()=>call(null,active:false)),child:const Text('End performance'))]),
       Wrap(spacing:8,children:[FilledButton.icon(onPressed:busy||performance?['next_song_id']==null?null:()=>run(launchNext),icon:const Icon(Icons.play_arrow),label:const Text('Launch next tune')),OutlinedButton(onPressed:busy||performance?['song_id']==null?null:()=>run(currentScore),child:const Text('Current score')),TextButton(onPressed:busy||performance?['next_song_id']==null?null:()=>run(()async{if(await confirm('Clear upcoming queue?','Remove all upcoming pieces from this performance?'))await queueSong(null);}),child:const Text('Clear queue'))]),
       OutlinedButton(onPressed:busy||performance?['active']!=true?null:()=>run(()=>editSetlist(live:true)),child:Text('Edit upcoming queue (${upcoming.length})')),
       ExpansionTile(title:const Text('Saved setlists'),children:[TextButton.icon(onPressed:busy?null:()=>run(()=>editSetlist()),icon:const Icon(Icons.add),label:const Text('New setlist')),for(final list in setlists)ListTile(title:Text(list['name'] as String),subtitle:Text('${(list['entries'] as List).length} pieces'),onTap:busy?null:()=>run(()=>editSetlist(saved:list)),trailing:Wrap(children:[IconButton(tooltip:'Load setlist',onPressed:busy||performance?['active']!=true?null:()=>run(()async{if(await confirm('Load setlist?','Replace the upcoming queue with ${list['name']}?'))await setQueue(List<Map<String,dynamic>>.from(list['entries'] as List));}),icon:const Icon(Icons.playlist_add)),IconButton(tooltip:'Delete setlist',onPressed:busy?null:()=>run(()async{if(await confirm('Delete setlist?',list['name'] as String)){await db.from('setlists').delete().eq('id',list['id']).eq('ensemble_id',selected);await detail();}}),icon:const Icon(Icons.delete_outline))]))]),
@@ -640,7 +642,7 @@ class _OnlineConductorState extends State<OnlineConductor>{
   finally{if(mounted){setState((){busy=false;launchPart=null;});unawaited(refresh());}}
  }
  @override void dispose(){timer?.cancel();final c=channel;if(c!=null)unawaited(widget.db.removeChannel(c));super.dispose();}
- @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(appBar:immersive?null:AppBar(title:Text(row?['title'] as String? ?? 'Performance'),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),body:SafeArea(child:Column(children:[
+ @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(appBar:immersive?null:AppBar(title:Row(children:[if(row?['active']==true)const Padding(padding:EdgeInsets.only(right:8),child:LiveBadge()),Expanded(child:Text(row?['title'] as String? ?? 'Performance',overflow:TextOverflow.ellipsis))]),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),body:SafeArea(child:Column(children:[
  if(!immersive)Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:Text(connected?'$followers recently following online':'Reconnecting · last music retained',style:Theme.of(context).textTheme.bodySmall)),
  if(!immersive)ListTile(title:Text('Up next: ${row?['next_title']??'—'}'),subtitle:Text(row?['shared_page']!=null?'Synchronized score':'Individual parts'),trailing:FilledButton(onPressed:busy||turning||row?['next_song_id']==null?null:launch,child:const Text('Launch next'))),
  if(!immersive)Wrap(spacing:8,children:[TextButton(onPressed:busy||turning||row?['active']!=true?null:()=>editOrder(),child:const Text('Edit queue')),TextButton(onPressed:busy||turning||row?['next_song_id']==null?null:()=>editOrder(skip:true),child:const Text('Skip next'))]),

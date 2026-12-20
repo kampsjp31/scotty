@@ -10,6 +10,15 @@
 .ensemble-grid.list .ensemble-card{flex-direction:row;justify-content:flex-start;min-height:56px}.ensemble-card span:last-child{overflow-wrap:anywhere;min-width:0}
 .ensemble-grid.list .ensemble-logo{width:44px;height:44px;font-size:16px}.ensemble-logo-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media(max-width:480px){main{padding:14px}section{padding:14px}.ensemble-current{padding:12px;gap:12px}.ensemble-logo{width:60px;height:60px}}
+#liveSection h2{margin:0 0 14px}
+#liveStatus{background:#11372f;border:1px solid #429b7b;border-radius:10px;padding:16px;overflow-wrap:anywhere}
+#liveBadge{display:inline-block;background:#86efbd;color:#082b21;border-radius:6px;font-size:1.1rem;font-weight:850;letter-spacing:.08em;padding:4px 10px;margin-right:10px}
+#liveName{font-size:1.125rem;font-weight:600;color:#c1f7df}
+#liveTune{display:block;font-size:clamp(1.45rem,4vw,2rem);line-height:1.2;margin:10px 0 6px;color:white}
+#liveDetail{color:#c1f7df}
+#liveStart{display:block;width:100%;min-height:56px;font-size:1.15rem;font-weight:700;margin:12px 0}
+#liveStart.ending{background:#ffaaa5;color:#471515;border-color:#ffaaa5}
+#liveSection summary{cursor:pointer;color:#c1d5fa}
 </style>
 <main><nav aria-label="Site navigation" style="display:flex;flex-wrap:wrap;gap:16px;font-size:14px"><a href="../" style="color:#b2cbff">← Scotty home</a><a href="../download/" style="color:#b2cbff">App downloads</a><a href="../help/" style="color:#b2cbff">Help guides</a></nav><h1>Scotty | Director</h1><small>Director dashboard · development pilot · test accounts and original music only</small><details><summary>Help and workflow</summary><ol><li>Choose or create an ensemble.</li><li>Upload authorized PDFs in Library or Upload. Use the instrument All for a common score.</li><li>Invite players in Players. Each musician opens Ensembles, joins, and refreshes assigned music. Ensemble-owned devices can pair using a one-time code.</li><li>In Performance, start a named session, queue a piece or load a saved setlist, then launch next.</li><li>For a handbell choir, choose Synchronized score while queuing. The director and following devices display the same PDF page. Tap a score edge to turn it.</li><li>For offline performance, refresh music before leaving internet coverage. Use the native hybrid performance controls. Account changes and saved setlists require an internet connection.</li></ol></details><p id="msg" role="status"></p>
 <section id="login"><button id="googleSignin">Continue with Google</button><p>Recommended: use your own Google account. No Scotty confirmation email is needed. Google sign-in requires the provider to be enabled in Supabase.</p><details><summary>Alternative: email sign-in</summary><label>Email <input id="email" type="email" autocomplete="email"></label><button id="signin">Email me a sign-in link</button><p>Use an authorized test address. Copy the email sign-in link and open it in this same browser tab. The test email service has a low sending limit.</p></details><p><small>Your session survives refreshes in this tab. Sign out when finished, especially on a shared computer.</small></p></section>
@@ -20,10 +29,14 @@
 <div id="ensembleLogoControls" class="ensemble-logo-controls" hidden><label>Logo <input id="ensembleLogoFile" type="file" accept="image/png,image/jpeg"></label><button id="uploadEnsembleLogo">Upload / change logo</button><button id="removeEnsembleLogo" hidden>Remove logo</button></div>
 <details id="newEnsemble"><summary>Create ensemble</summary><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button></details></section>
 <nav class="navtabs" aria-label="Director views"><button id="tabLive" aria-selected="true">Performance</button><button id="tabLibrary" aria-selected="false">Library</button><button id="tabPlayers" aria-selected="false">Players</button><button id="tabUpload" aria-selected="false">Upload</button></nav><section id="liveSection" style="border:2px solid #526581"><h2>Scotty Live — Performance</h2>
-<p>Students with Scotty open see a live performance notice and can tap Join performance. Call any piece to send its matching part to every following device. Students turn their own pages in individual-part mode. For synchronized full-score page turns, upload the shared PDF as All and enable Synchronized score.</p>
-<p id="liveStatus" role="status" aria-live="polite">Choose an ensemble.</p>
-<label>Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label><button id="liveStart" style="display:block;width:100%;min-height:56px;font-size:1.15rem;font-weight:700;margin:12px 0">Start Performance</button> <button id="liveStop">End performance</button>
-<p id="connectionStatus" role="status"></p><p id="readinessSummary" role="status"></p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared Android device and enable the desired transport. The website can continue queuing and launching songs.</p><h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button>
+<div id="liveStatus" role="status" aria-live="polite" hidden>
+<span id="liveBadge">● LIVE</span><span id="liveName"></span>
+<strong id="liveTune"></strong><span id="liveDetail"></span>
+</div>
+<label id="liveNameField">Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label>
+<button id="liveStart">Start Performance</button>
+<details><summary>How to run a performance</summary><p>Students with Scotty open see a live performance notice and can tap Join performance. Call any piece to send its matching part to every following device. Students turn their own pages in individual-part mode. For synchronized full-score page turns, upload the shared PDF as All and enable Synchronized score.</p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared Android device and enable the desired transport. The website can continue queuing and launching songs.</p></details>
+<p id="connectionStatus" role="status"></p><p id="readinessSummary" role="status"></p><h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button>
 <details id="setlistPanel"><summary>Setlists and upcoming queue</summary><div id="upcomingList"></div><button id="editUpcoming">Edit upcoming order</button><label>Saved setlist <select id="savedSetlist"><option value="">New setlist</option></select></label><button id="newSetlist">New</button> <button id="editSetlist">Edit</button> <button id="loadSetlist">Load into queue</button> <button id="deleteSetlist">Delete setlist</button>
 <dialog id="setlistDialog" style="max-width:90vw;width:550px;background:#1e293b;color:#e5edf8;border:1px solid #526581;border-radius:12px"><form method="dialog"><h3 id="setlistHeading">Edit order</h3><label id="setlistNameLabel">Name <input id="setlistName" maxlength="120"></label><label>Add piece <select id="setlistSong"></select></label><label><input id="setlistShared" type="checkbox"> Synchronized score</label><button type="button" id="addSetlistPiece">Append piece</button><div id="setlistEntries" style="max-height:45vh;overflow:auto"></div><p id="setlistError" role="alert"></p><button type="button" id="saveSetlist">Save</button> <button>Cancel</button></form></dialog></details><label><input type="checkbox" id="sharedLaunch"> Synchronized score for next piece</label><h3>Find next tune</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
 <div id="liveSongs"></div>
@@ -132,7 +145,14 @@ function turnPage(delta){
  void pageQueue.flush();
 }
 function renderPageStatus(){
- $('liveStatus').textContent=(!liveState?.active?'Performance not started':liveState.title?'LIVE · '+liveState.title+' · '+liveState.category:'LIVE · Waiting for next piece')+(liveState?.active?' · '+liveState.performance_name:'')+(liveState?.shared_page!=null?' · Synchronized score · Page '+liveState.shared_page:'');
+ const active=liveState?.active===true;
+ $('liveStart').textContent=active?'End Performance':'Start Performance';
+ $('liveStart').className=active?'ending':'';
+ $('liveNameField').hidden=active;
+ $('liveStatus').hidden=!active;
+ $('liveName').textContent=active?liveState.performance_name||'Performance':'';
+ $('liveTune').textContent=active?liveState.title||'Waiting for a piece':'';
+ $('liveDetail').textContent=active&&liveState.title?[liveState.category,liveState.shared_page!=null?'Synchronized score · Page '+liveState.shared_page:'Individual parts'].filter(Boolean).join(' · '):'';
 }
 
 const samePiece=(p,g)=>p.song_id===g.song_id;
@@ -147,7 +167,7 @@ function clearLive(){
   savedSets=[];$('upcomingList').replaceChildren();$('savedSetlist').replaceChildren(new Option('Choose setlist',''));
   releasePrepared();if(fastChannel){void db.removeChannel(fastChannel);fastChannel=null;fastReady=false;}
   if(liveChannel){void db.removeChannel(liveChannel);liveChannel=null;}liveCatalog=[];liveMembers=[];liveState=null;liveEnsemble='';resetPreview();$('connectionStatus').textContent='';
-  $('liveSongs').replaceChildren();$('liveStatus').textContent='Choose an ensemble.';$('livePreviewArea').hidden=true;
+  $('liveSongs').replaceChildren();renderPageStatus();$('performanceName').value='';$('livePreviewArea').hidden=true;
 }
 function renderLiveSongs(){
   $('liveSongs').replaceChildren();
@@ -176,7 +196,7 @@ function renderLiveState(){
   renderPageStatus();
   $('queuedTitle').textContent='Up next: '+(liveState?.next_title||'—');renderUpcoming();
   if(liveState?.performance_name&&document.activeElement!==$('performanceName'))$('performanceName').value=liveState.performance_name;
-  $('liveStatus').style.color=liveState?.active?'#87e5ad':'';
+
   const current=liveState?.active&&liveState.title?liveCatalog.filter(p=>samePiece(p,liveState)):[];
   const select=$('livePreviewPart'),old=select.value;select.replaceChildren();
   for(const p of current){const o=document.createElement('option');o.value=p.id;o.textContent=p.instrument;select.append(o);}
@@ -216,7 +236,9 @@ async function previewLive(){
 async function writeLive(active,g=null){
   const e=selected();
   if(!canCall())throw Error('Only directors can call pieces.');if(liveEnsemble!==e)throw Error('Refresh the selected ensemble before calling a piece.');
-  const fresh=check(await db.from('performance_state').select('sync_version').eq('ensemble_id',e).maybeSingle());const command=crypto.randomUUID();const shared=!!g&&$('sharedLaunch').checked;if(shared&&!liveCatalog.some(p=>p.song_id===g.song_id&&p.instrument==='All'))throw Error('Upload the common score as All first.');const result=check(await db.rpc('publish_scotty_state_v2',{p_ensemble:e,p_active:active,p_song:g?.song_id??null,p_next:null,p_name:val('performanceName')||'Performance',p_command:command,p_version:Math.max(Date.now(),Number(fresh?.sync_version||0)+1),p_page:shared?1:null}));const state=Array.isArray(result)?result[0]:result;if(state?.command_id!==command)throw Error('Another director changed the performance. Refresh and try again.');
+  const fresh=check(await db.from('performance_state').select('sync_version,active').eq('ensemble_id',e).maybeSingle());
+  if(!g&&(fresh?.active===true)===active)throw Error('Performance status changed. Refresh the ensemble.');
+  const command=crypto.randomUUID();const shared=!!g&&$('sharedLaunch').checked;if(shared&&!liveCatalog.some(p=>p.song_id===g.song_id&&p.instrument==='All'))throw Error('Upload the common score as All first.');const result=check(await db.rpc('publish_scotty_state_v2',{p_ensemble:e,p_active:active,p_song:g?.song_id??null,p_next:null,p_name:val('performanceName')||'Performance',p_command:command,p_version:Math.max(Date.now(),Number(fresh?.sync_version||0)+1),p_page:shared?1:null}));const state=Array.isArray(result)?result[0]:result;if(state?.command_id!==command)throw Error('Another director changed the performance. Refresh and try again.');
   resetPreview();liveState=state;renderLiveState();
 }
 async function callLive(g){
@@ -258,8 +280,12 @@ bind('launchNext',async()=>{
  }finally{clearTimeout(timer);preview?.remove();}
 });
 bind('clearNext',()=>queueLive(null));
-bind('liveStart',async()=>{if(liveState?.active&&liveState.title&&!confirm('Clear the current piece and wait?'))return;await writeLive(true);msg('Performance started.');});
-bind('liveStop',async()=>{if(!confirm('End this ensemble performance?'))return;await writeLive(false);msg('Performance ended.');});
+bind('liveStart',async()=>{
+ const ending=liveState?.active===true;
+ if(ending&&!confirm('End this performance for everyone?'))return;
+ await writeLive(!ending);
+ msg(ending?'Performance ended.':'Performance started.');
+});
 bind('livePreviewButton',previewLive);
 $('prevPage').onclick=()=>turnPage(-1);$('nextPage').onclick=()=>turnPage(1);$('liveCanvas').onclick=event=>{const r=$('liveCanvas').getBoundingClientRect(),x=(event.clientX-r.left)/r.width;if(x<.25||x>.75)turnPage(x<.25?-1:1);};
 $('livePreviewPart').onchange=()=>run(previewLive);

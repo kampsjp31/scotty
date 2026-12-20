@@ -1,3 +1,4 @@
+import 'director_status.dart';
 import 'fast_cues.dart';
 import 'performance_status.dart';
 import 'hybrid.dart';
@@ -550,10 +551,8 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     if(Platform.isAndroid)Icon(Icons.bluetooth,size:18,color:(pack.director?ble:lastBle!=null)?Colors.blue:Colors.grey),
     if(lan||host!=null)const Icon(Icons.wifi,size:18),
     PopupMenuButton<String>(onSelected:(v){
-     switch(v){case 'retry':lastCloud=null;lastAuthorization=null;tick();break;case 'ble':unawaited(enableBluetooth());break;case 'lan':unawaited(startLan());break;case 'manual':unawaited(selectSong(director:false));break;case 'follow':setState((){manual=false;if(latest!=null)showSong(latest!.active?latest!.song:null,latest!.command,shared:latest!.page!=null);});unawaited(presence(true));break;case 'full':setState(()=>immersive=true);break;case 'start':unawaited(namePerformance());break;case 'end':updateState(active:false,launch:true);break;}
+     switch(v){case 'retry':lastCloud=null;lastAuthorization=null;tick();break;case 'ble':unawaited(enableBluetooth());break;case 'lan':unawaited(startLan());break;case 'manual':unawaited(selectSong(director:false));break;case 'follow':setState((){manual=false;if(latest!=null)showSong(latest!.active?latest!.song:null,latest!.command,shared:latest!.page!=null);});unawaited(presence(true));break;case 'full':setState(()=>immersive=true);break;}
     },itemBuilder:(_)=>[
-     if(pack.director)const PopupMenuItem(value:'start',child:Text('Start Performance')),
-     if(pack.director)const PopupMenuItem(value:'end',child:Text('End performance')),
      if(Platform.isAndroid)const PopupMenuItem(value:'ble',child:Text('Enable Bluetooth (experimental)')),
      const PopupMenuItem(value:'lan',child:Text('Connect local Wi-Fi')),
      if(!pack.director)const PopupMenuItem(value:'manual',child:Text('Choose music manually')),
@@ -565,13 +564,14 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    body:SafeArea(child:Column(children:[
     if(!immersive)...[
      Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
-      Expanded(child:Text(blocked?message:manual?'Manual mode':pack.director?(latest?.name??'No performance started'):!linked?'Reconnecting · last music retained':latest?.active!=true?'Waiting for director':shared?'Following director’s page':next!=null?'Up next: $next':'Following director',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
+      if(pack.director&&valid&&latest?.active==true)const Padding(padding:EdgeInsets.only(right:8),child:LiveBadge()),
+      Expanded(child:Text(blocked?message:manual?'Manual mode':pack.director?(latest?.active==true?latest!.name:'No performance started'):!linked?'Reconnecting · last music retained':latest?.active!=true?'Waiting for director':shared?'Following director’s page':next!=null?'Up next: $next':'Following director',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
       if(!shared&&options.length>1)PopupMenuButton<String>(onSelected:(id)=>setState(()=>shownPart=id),itemBuilder:(_)=>options.map((p)=>PopupMenuItem(value:p['id'] as String,child:Text(p['instrument'] as String))).toList(),child:Text('${p?['instrument']??'Part'} ▾',style:Theme.of(context).textTheme.bodySmall)),
      ])),
      if(message.startsWith('Upload an All')||message.startsWith('Shared score')||message.startsWith('Called song')||message.startsWith('Bluetooth unavailable')||message.startsWith('Bluetooth/local broadcast error'))Text(message,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
      if(pack.director&&shared)const Text('Tap left or right edge to turn everyone’s page.'),
      if(pack.director)Wrap(spacing:6,children:[
-      if(latest?.active!=true)FilledButton(onPressed:namePerformance,child:const Text('Start')),
+      PerformanceButton(compact:true,enabled:valid,active:latest?.active==true,start:namePerformance,end:(){if(valid&&latest?.active==true)updateState(active:false,launch:true);}),
       if(latest?.active==true)...[OutlinedButton(onPressed:()=>selectSong(director:true),child:Text(next==null?'Find next tune':'Next: $next',overflow:TextOverflow.ellipsis)),FilledButton(onPressed:latest?.next==null?null:launchQueued,child:const Text('Launch')),FilterChip(label:const Text('Synchronized score'),selected:sharedLaunch,onSelected:(v)=>setState((){sharedLaunch=v;warm();}))],
      ]),
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
