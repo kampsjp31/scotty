@@ -46,6 +46,7 @@ jobs:
           s = s.replace('<application', '<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />\n    <application', 1)
           s = s.replace('<application', '''<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
               <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
               <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -140,6 +141,6 @@ jobs:
           TAG="android-beta-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" scotty.apk scotty.apk.sha256 \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Scotty 0.6.2.3 Android beta" \
+            --title "Scotty 0.6.3 Android beta" \
             --notes "Invitation-only development pilot. Debug-signed APK; not a Play Store release. Use test accounts and authorized test music only. Installation and testing instructions: https://scottyup.com/download/. Build source: $GITHUB_SHA. Updates may require reinstalling due to debug signing; preserve local PDFs first."
 

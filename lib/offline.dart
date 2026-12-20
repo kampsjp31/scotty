@@ -1,3 +1,5 @@
+import 'nearby.dart';
+import 'nearby_ble.dart';
 import 'director_status.dart';
 import 'fast_cues.dart';
 import 'performance_status.dart';
@@ -129,7 +131,10 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
    if(page.length<200)break;
   }
   if(jsonEncode(authorizedIds)!=jsonEncode(rows.map((p)=>p['id']).toList()))throw StateError('Music changed during download; prepare again.');
-  if(director){try{await registerDirectorDevice(db,ensembleId,user.id);}catch(_){}}
+  if(director){
+   try{await registerDirectorDevice(db,ensembleId,user.id);}
+   catch(_){throw StateError('Could not register this director device. Check internet access and prepare again.');}
+  }
   final keys=await trustedDirectorKeys(db,ensembleId);
   await File('${stage.path}/manifest.json').writeAsString(jsonEncode({
    'user_id':user.id,'ensemble_id':ensembleId,'name':e['name'],'director':director,
@@ -240,7 +245,7 @@ class _OfflineScreenState extends State<OfflineScreen>{
   catch(_){if(mounted)setState(()=>message='Could not open offline music.');}
  }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Offline performances'),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
-  const Text('No internet required after preparation. Connect everyone to the same private Wi-Fi or hotspot. Download each device’s authorized music before leaving internet coverage. Packs expire after 7 days. No cloud updates or new invitations are available offline.'),
+  const Text('No internet required after preparation. Use private Wi-Fi for groups. Nearby Bluetooth is also available on supported devices. Download each device’s authorized music before leaving internet coverage. Packs expire after 7 days. No cloud updates or new invitations are available offline.'),
   if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(12),child:Text(message)),
   for(final p in packs)Card(child:Column(children:[
    ListTile(title:Text(p.name),subtitle:Text('${p.parts.length} PDFs · ${p.director?'Director':'Player'} · expires ${DateTime.parse(p.data['expires_at'] as String).toLocal().toString().split(' ').first}')),
@@ -288,6 +293,39 @@ class OfflineLive extends StatefulWidget{
  @override State<OfflineLive> createState()=>_OfflineLiveState();
 }
 class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
+ NearbyLan? wifi;
+ NearbyBle? bluetooth;
+ bool requesting=false,lanDenied=false;
+ DateTime? lanAttempt;
+ DateTime lastLink=DateTime.now();
+ String? route;
+ int? cloudMs;
+ int get wifiPeers=>wifi?.server?.count??0;
+ int get blePeers=>bluetooth?.listeners.length??0;
+ bool get broadcasting=>ble||host!=null||wifi?.server!=null||bluetooth!=null;
+ void refreshLinks(){if(valid&&foreground)setState((){});}
+ Future<void> startNearby()async{
+  if(!valid||!foreground||requesting||keys.isEmpty)return;
+  requesting=true;
+  try{
+   if(wifi==null&&!lanDenied){
+    lanAttempt=DateTime.now();
+    try{await _allowLocalNetwork();}catch(_){lanDenied=true;}
+    if(!lanDenied&&valid&&foreground){
+     final link=wifi=NearbyLan(pack.ensembleId,_privateIPv4,(bytes){
+      if(valid&&foreground)unawaited(receive(bytes,'Wi-Fi'));
+     },refreshLinks);
+     unawaited(link.start(pack.director).then((_){
+      if(valid&&foreground&&wifi==link&&pack.director)unawaited(sendLocal());
+     }).catchError((Object _){
+      if(wifi==link)wifi=null;
+      link.close().ignore();
+     }));
+    }
+   }
+   if(valid&&foreground&&bluetooth==null)await enableBluetooth();
+  }finally{requesting=false;}
+ }
  OfflineHost? host;
  final code=TextEditingController(),name=TextEditingController();
  Timer? clock,fastLan;
@@ -327,7 +365,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   radio.setMethodCallHandler((call) async{
    if(call.method=='packet'&&call.arguments is Uint8List&&!pack.director&&valid){
     await receive(call.arguments as Uint8List,'Bluetooth');
-   }else if(call.method=='scanError'&&mounted)setState((){ble=false;message='Bluetooth scan unavailable; internet or manual music still works.';});
+   }else if(call.method=='scanError'&&mounted)setState((){ble=false;});
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
   fastLan=Timer.periodic(const Duration(milliseconds:400),(_){if(foreground&&valid&&lan&&!pack.director&&latest?.page!=null)unawaited(pollLan());});
@@ -354,25 +392,33 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     if(!cloud&&mounted)setState(()=>cloud=true);
    });
   }
-  WidgetsBinding.instance.addPostFrameCallback((_){if(Platform.isAndroid&&valid&&keys.isNotEmpty)unawaited(enableBluetooth());});
+  WidgetsBinding.instance.addPostFrameCallback((_){unawaited(startNearby());});
   unawaited(syncCloud());
  }
  @override void didChangeAppLifecycleState(AppLifecycleState state){
   foreground=state==AppLifecycleState.resumed;if(!foreground)cues?.clear();
-  if(foreground){lastCloud=null;lastPresence=null;lastAuthorization=null;tick();}else if(!pack.director){unawaited(presence(false));}
+  if(foreground){lastCloud=null;lastPresence=null;lastAuthorization=null;lanAttempt=null;unawaited(startNearby());tick();}
+  else if(state==AppLifecycleState.paused||state==AppLifecycleState.detached){
+   stopRadios();if(!pack.director)unawaited(presence(false));
+  }
  }
  void tick(){
   if(!mounted||!foreground)return;
   if(!pack.valid||blocked){if(!blocked)setState((){blocked=true;message='Offline pack expired. Refresh online.';shownPart=null;});stopRadios();return;}
   final now=DateTime.now();
+  if(wifi==null&&!lanDenied&&(lanAttempt==null||now.difference(lanAttempt!).inSeconds>=20))unawaited(startNearby());
+  if(cloud||lan||lastBle!=null||wifiPeers+blePeers>0){lastLink=now;}
+  else if(now.difference(lastLink).inSeconds>=15&&now.difference(lastLink).inSeconds<17){refreshLinks();}
   if(lastCloud==null||now.difference(lastCloud!).inSeconds>=(latest?.active==true?3:5)){lastCloud=now;unawaited(syncCloud());}
-  if(pack.director&&(ble||host!=null)&&latest!=null&&(lastSent==null||now.difference(lastSent!).inSeconds>=12))unawaited(sendLocal());
+  if(pack.director&&broadcasting&&latest!=null&&(lastSent==null||now.difference(lastSent!).inSeconds>=4))unawaited(sendLocal());
   if(!pack.director&&code.text.trim().isNotEmpty)unawaited(pollLan());
-  if(!pack.director&&((ble&&lastBle!=null&&now.difference(lastBle!).inSeconds>25)||(lan&&lastLan!=null&&now.difference(lastLan!).inSeconds>5))){
-   setState((){if(lastBle!=null&&now.difference(lastBle!).inSeconds>25)lastBle=null;if(lastLan!=null&&now.difference(lastLan!).inSeconds>5)lan=false;});
+  if(!pack.director&&((ble&&lastBle!=null&&now.difference(lastBle!).inSeconds>12)||(lan&&lastLan!=null&&now.difference(lastLan!).inSeconds>12))){
+   setState((){if(lastBle!=null&&now.difference(lastBle!).inSeconds>12)lastBle=null;if(lastLan!=null&&now.difference(lastLan!).inSeconds>12)lan=false;});
   }
  }
  void stopRadios(){
+  final w=wifi,b=bluetooth;wifi=null;bluetooth=null;ble=false;lan=false;lastBle=null;lastLan=null;codes=[];
+  w?.close().ignore();b?.close().ignore();
   unawaited(radio.invokeMethod<void>('stopScan').catchError((Object _){}));
   unawaited(radio.invokeMethod<void>('stopBroadcast').catchError((Object _){}));
   final h=host;host=null;if(h!=null)unawaited(h.close());
@@ -388,6 +434,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   if(cloudBusy||!valid||!onlineAccount||!foreground)return;
   cloudBusy=true;
   final atStart=pending?.version;
+  final watch=Stopwatch()..start();
   try{
    final client=db!;
    if(lastAuthorization==null||DateTime.now().difference(lastAuthorization!).inSeconds>=20){
@@ -402,7 +449,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     setState((){blocked=true;shownPart=null;message='Assignments changed. Refresh downloaded music.';});stopRadios();return;
    }
    keys=await trustedDirectorKeys(client,pack.ensembleId).timeout(const Duration(seconds:4));
-   if(!valid)return;lastAuthorization=DateTime.now();}
+   if(!valid)return;lastAuthorization=DateTime.now();if(lanAttempt==null&&keys.isNotEmpty)unawaited(startNearby());}
    if(!valid)return;
    if(pack.director&&pending!=null){
     final attempted=pending!;
@@ -421,16 +468,17 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     if(state!=null&&state.newerThan(latest)){pending=null;queuedShared=nextIsShared(row!);accept(state);}
    }
    if(!valid)return;
-   if(!cloud)setState(()=>cloud=true);
+   final previous=cloudMs;cloudMs=watch.elapsedMilliseconds;
+   if(!cloud||(previous??0)~/500!=cloudMs!~/500)setState(()=>cloud=true);
    if(foreground&&!pack.director&&(lastPresence==null||DateTime.now().difference(lastPresence!).inSeconds>=12)){lastPresence=DateTime.now();unawaited(presence(!manual));}
-   if(pack.director&&(ble||host!=null)&&latest!=null&&lastSent==null)unawaited(sendLocal());
+   if(pack.director&&broadcasting&&latest!=null&&lastSent==null)unawaited(sendLocal());
   }catch(_){if(mounted)setState(()=>cloud=false);}
   finally{cloudBusy=false;if(valid&&cloud&&pending!=null&&pending!.version!=atStart)unawaited(syncCloud());}
  }
- void accept(HybridState state){
+ void accept(HybridState state,[String source='Internet']){
   if(!valid||!state.newerThan(latest))return;
   setState((){
-   cues?.clear();latest=state;
+   cues?.clear();latest=state;route=source;
    if(pack.director){name.text=state.name;queued=state.next;}
    message=state.active?'Following performance':'Performance ended';
    if(!manual&&(shownCommand!=state.command||shownShared!=(state.page!=null)||(state.page!=null&&shownSong!=state.song))){showSong(state.active?state.song:null,state.command,shared:state.page!=null);}
@@ -455,23 +503,30 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  }
  Future<void> receive(Uint8List bytes,String source) async{
   final state=await verifyState(bytes,pack.ensembleId,keys);
-  if(state==null||!valid)return;
+  if(state==null||!valid||!foreground||pack.director)return;
   setState((){if(source=='Bluetooth'){lastBle=DateTime.now();}else{lan=true;lastLan=DateTime.now();}});
-  accept(state);
+  accept(state,source);
  }
  Future<void> enableBluetooth() async{
-  if(!Platform.isAndroid)return;
+  if(bluetooth!=null||!valid)return;
   try{
-   if(!await allowBluetooth(pack.director))throw StateError('Nearby devices permission was denied.');
+   if(Platform.isAndroid&&!await allowBluetooth(pack.director))throw StateError('Allow nearby devices in Settings.');
+   if(!valid||!foreground)return;
+   if(keys.isEmpty)throw StateError('Refresh music after the director prepares this device.');
+   final link=bluetooth=NearbyBle(pack.ensembleId,(bytes){
+    if(valid&&foreground)unawaited(receive(bytes,'Bluetooth'));
+   },refreshLinks);
+   link.start(pack.director);
+   // Keep the existing Android connectionless broadcast where supported.
+   if(Platform.isAndroid){
+    if(pack.director){ble=true;}else{
+     try{ble=await radio.invokeMethod<bool>('scan')==true;}catch(_){ble=false;}
+    }
+   }
    if(!valid)return;
-   if(pack.director){
-    publicKey=await radio.invokeMethod<String>('publicKey',account);
-    if(publicKey==null||keys[deviceKeyId(publicKey!)]!=publicKey)throw StateError('Prepare director music online, then have players refresh their packs.');
-   }else{if(keys.isEmpty)throw StateError('No trusted director Bluetooth key. Refresh music online after the director prepares their device.');await radio.invokeMethod<bool>('scan');}
-   if(!valid)return;
-   setState((){ble=true;message='Bluetooth enabled (experimental).';});
+   refreshLinks();
    if(pack.director)await sendLocal();
-  }catch(e){if(mounted)setState((){ble=false;message='Bluetooth unavailable: $e';});}
+  }catch(e){bluetooth?.close().ignore();bluetooth=null;if(mounted)setState((){ble=false;message='Bluetooth unavailable: $e';});}
  }
  Future<void> startLan() async{
   try{
@@ -495,17 +550,32 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   catch(_){if(mounted&&lan)setState(()=>lan=false);}
   finally{lanBusy=false;}
  }
+ Uint8List? extended;
+ bool advertising=false;
+ Future<void> sendExtended(Uint8List bytes)async{
+  extended=bytes;
+  if(advertising)return;
+  advertising=true;
+  try{
+   while(ble&&valid&&foreground&&extended!=null){
+    final packet=extended;extended=null;
+    await radio.invokeMethod<bool>('broadcast',packet).timeout(const Duration(seconds:5));
+   }
+  }catch(_){ble=false;}finally{advertising=false;}
+ }
  Future<void> sendLocal() async{
-  if(radioBusy||!valid||!pack.director||latest==null||(!ble&&host==null))return;
+  if(radioBusy||!valid||!foreground||!pack.director||latest==null||!broadcasting)return;
   radioBusy=true;
   final state=latest!;
   try{
    publicKey??=await radio.invokeMethod<String>('publicKey',account);
    if(publicKey==null||keys[deviceKeyId(publicKey!)]!=publicKey)throw StateError('Director key not trusted. Prepare online.');
    final bytes=await signState(state,account,publicKey!);
-   if(!valid)return;
+   if(!valid||!foreground||latest!=state)return;
+   wifi?.server?.send(bytes);
+   bluetooth?.send(bytes);
    host?.broadcastSigned(state,bytes);
-   if(ble)await radio.invokeMethod<bool>('broadcast',bytes).timeout(const Duration(seconds:5));
+   if(ble)unawaited(sendExtended(bytes));
    lastSent=DateTime.now();
   }catch(e){if(mounted)setState((){ble=false;message='Bluetooth/local broadcast error: $e';});}
   finally{radioBusy=false;if(valid&&state.version!=latest?.version)unawaited(sendLocal());}
@@ -525,7 +595,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
    if(!launch&&page!=null){unawaited(widget.sender!.send(base,page:page));}
    if(launch&&song!=null&&!sharedLaunch){unawaited(widget.sender!.send(base,song:song));}
   }
-  pending=state;accept(state);unawaited(syncCloud());
+  pending=state;accept(state,'Director');unawaited(syncCloud());
  }
  Future<void> namePerformance() async{
   final n=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Name performance'),content:TextField(controller:name,maxLength:120,decoration:const InputDecoration(labelText:'Performance name')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,name.text),child:const Text('Start'))]));
@@ -539,6 +609,27 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   else{setState((){cues?.clear();manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
  }
  @override void dispose(){openings.clear();cues?.dispose();clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));final fast=fastPages;if(fast!=null&&db!=null)unawaited(db!.removeChannel(fast));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
+ ({String label,Color color}) get quality{
+  final local=pack.director?wifiPeers>0||blePeers>0:lan||lastBle!=null;
+  if(!blocked&&(local||cloud)){
+   if((!pack.director&&lan)||(pack.director&&wifiPeers>0)||(cloud&&(cloudMs??999)<500))return (label:'Excellent',color:Colors.green);
+   return (label:'Fair',color:Colors.amber);
+  }
+  if(!blocked&&DateTime.now().difference(lastLink).inSeconds<15)return (label:'Reconnecting',color:Colors.orange);
+  return (label:'Disconnected',color:Colors.red);
+ }
+ void details(){
+  showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Performance connections'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+   Text('Internet · ${cloud?'connected':'retrying'}'),
+   Text('Wi-Fi · ${pack.director?'$wifiPeers local connections':lan?'receiving':wifi==null?'unavailable':'searching'}'),
+   Text('Bluetooth · ${pack.director?'$blePeers subscriptions':lastBle!=null?'receiving':bluetooth?.ready==true?'searching':'unavailable'}'),
+   if(pack.director&&bluetooth?.ready!=true)const Text('Bluetooth subscriptions unavailable. Check permissions and Bluetooth settings.'),
+   if(keys.isEmpty)const Text('Prepare director music, then refresh player downloads to trust nearby calls.'),
+   if(!pack.director&&route!=null)Text('Last change via $route'),
+   const SizedBox(height:12),
+   Text(pack.director?'A device may use both routes. Counts exclude one-way broadcasts. See the dashboard for recent online followers.':'Scotty uses the first verified update. If Wi-Fi discovery is blocked, use a session code.'),
+  ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Done'))]));
+ }
  @override Widget build(BuildContext context){
   final p=pack.byId[shownPart];
   final shared=!manual&&latest?.page!=null&&shownCommand==latest?.command;
@@ -547,14 +638,15 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   final next=songTitle(latest?.next);
   return PerformanceAwake(child:Scaffold(
    appBar:immersive?null:AppBar(toolbarHeight:42,title:Text(p?['title'] as String? ?? pack.name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
-    Tooltip(message:cloud?'Internet connected':'Internet reconnecting',child:Icon(cloud?Icons.cloud_done:Icons.cloud_off,size:18,color:cloud?Colors.green:Colors.grey)),
-    if(Platform.isAndroid)Icon(Icons.bluetooth,size:18,color:(pack.director?ble:lastBle!=null)?Colors.blue:Colors.grey),
-    if(lan||host!=null)const Icon(Icons.wifi,size:18),
+    TextButton(onPressed:details,child:Row(mainAxisSize:MainAxisSize.min,children:[
+     Icon(Icons.circle,size:10,color:quality.color),const SizedBox(width:5),
+     Text(quality.label),if(pack.director)Text(' · $wifiPeers Wi-Fi · $blePeers BLE',style:const TextStyle(fontSize:11)),
+    ])),
     PopupMenuButton<String>(onSelected:(v){
-     switch(v){case 'retry':lastCloud=null;lastAuthorization=null;tick();break;case 'ble':unawaited(enableBluetooth());break;case 'lan':unawaited(startLan());break;case 'manual':unawaited(selectSong(director:false));break;case 'follow':setState((){manual=false;if(latest!=null)showSong(latest!.active?latest!.song:null,latest!.command,shared:latest!.page!=null);});unawaited(presence(true));break;case 'full':setState(()=>immersive=true);break;}
+     switch(v){case 'retry':lastCloud=null;lastAuthorization=null;lanDenied=false;lanAttempt=null;unawaited(startNearby());tick();break;case 'ble':unawaited(enableBluetooth());break;case 'lan':unawaited(startLan());break;case 'manual':unawaited(selectSong(director:false));break;case 'follow':setState((){manual=false;if(latest!=null)showSong(latest!.active?latest!.song:null,latest!.command,shared:latest!.page!=null);});unawaited(presence(true));break;case 'full':setState(()=>immersive=true);break;}
     },itemBuilder:(_)=>[
-     if(Platform.isAndroid)const PopupMenuItem(value:'ble',child:Text('Enable Bluetooth (experimental)')),
-     const PopupMenuItem(value:'lan',child:Text('Connect local Wi-Fi')),
+     if(bluetooth==null)const PopupMenuItem(value:'ble',child:Text('Retry Bluetooth')),
+     const PopupMenuItem(value:'lan',child:Text('Use Wi-Fi session code')),
      if(!pack.director)const PopupMenuItem(value:'manual',child:Text('Choose music manually')),
      if(manual)const PopupMenuItem(value:'follow',child:Text('Resume following director')),
      const PopupMenuItem(value:'retry',child:Text('Retry connection')),
@@ -565,7 +657,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     if(!immersive)...[
      Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
       if(pack.director&&valid&&latest?.active==true)const Padding(padding:EdgeInsets.only(right:8),child:LiveBadge()),
-      Expanded(child:Text(blocked?message:manual?'Manual mode':pack.director?(latest?.active==true?latest!.name:'No performance started'):!linked?'Reconnecting · last music retained':latest?.active!=true?'Waiting for director':shared?'Following director’s page':next!=null?'Up next: $next':'Following director',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
+      Expanded(child:Text(blocked?message:manual?'Manual mode':pack.director?(latest?.active==true?latest!.name:'No performance started'):!linked?'Reconnecting · last music retained':latest?.active!=true?'Waiting for director':next!=null?'Up next: $next':shared?'Following director’s page':'Following director',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
       if(!shared&&options.length>1)PopupMenuButton<String>(onSelected:(id)=>setState(()=>shownPart=id),itemBuilder:(_)=>options.map((p)=>PopupMenuItem(value:p['id'] as String,child:Text(p['instrument'] as String))).toList(),child:Text('${p?['instrument']??'Part'} ▾',style:Theme.of(context).textTheme.bodySmall)),
      ])),
      if(message.startsWith('Upload an All')||message.startsWith('Shared score')||message.startsWith('Called song')||message.startsWith('Bluetooth unavailable')||message.startsWith('Bluetooth/local broadcast error'))Text(message,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
@@ -577,7 +669,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
     ],
     Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!,page:cues?.page??latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!)),
+     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(bluetooth==null&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!,page:cues?.page??latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!)),
      if(valid&&!manual&&cues?.song!=null&&cues?.song==latest?.next)Positioned.fill(child:OpeningFrame(openings,nextPart)),
      if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
     ]))),

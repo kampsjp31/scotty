@@ -24,6 +24,8 @@ types=info.setdefault('CFBundleURLTypes',[])
 if not any(scheme in item.get('CFBundleURLSchemes',[]) for item in types):
     types.append({'CFBundleTypeRole':'Editor','CFBundleURLSchemes':[scheme]})
 info['NSLocalNetworkUsageDescription']='Scotty uses your local Wi-Fi to receive or send live sheet music selections when internet service is unavailable.'
+info['NSBonjourServices']=['_scottycue._tcp']
+info['NSBluetoothAlwaysUsageDescription']='Scotty uses Bluetooth to share live tune and page changes with nearby ensemble devices during a performance.'
 # App Store Connect also checks references in libraries, even when unused.
 # These declarations accurately describe Scotty's PDF-only behavior. They do
 # not request or grant any protected-resource access.
