@@ -21,8 +21,8 @@ a:focus-visible { outline: 3px solid #fff; outline-offset: 5px; border-radius: 4
 .wordmark { font-size: clamp(4.75rem, 12vw, 8rem); line-height: .96; letter-spacing: -.075em; margin: 0 0 28px; font-weight: 780; }
 .tagline { font-size: clamp(1.8rem, 4.4vw, 3rem); line-height: 1.12; font-weight: 650; letter-spacing: -.045em; margin: 0; color: var(--accent); }
 .intro { color: var(--muted); line-height: 1.65; font-size: clamp(1rem, 2.2vw, 1.16rem); margin: 22px auto 0; max-width: 490px; }
-.actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.action { display: flex; flex-direction: column; justify-content: space-between; min-height: 156px; gap: 24px; padding: 26px; text-decoration: none; color: #edf3ff; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; transition: transform .18s ease, background .18s ease, border-color .18s ease; }
+.actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.action { display: flex; flex-direction: column; justify-content: space-between; min-height: 122px; gap: 14px; padding: 22px; text-decoration: none; color: #edf3ff; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; transition: transform .18s ease, background .18s ease, border-color .18s ease; }
 .action:hover { transform: translateY(-3px); border-color: var(--accent); background: #263852; }
 .action.primary { color: #101e36; background: var(--accent); border-color: var(--accent); }
 .action.primary:hover { background: #c3d6ff; }

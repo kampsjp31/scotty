@@ -11,8 +11,8 @@ function redirect(href) {
   runInNewContext(router,{URL,URLSearchParams,location:{href,replace:value=>result=value}});
   return result;
 }
-test('home is a landing page, with all three destinations present',()=>{
-  for(const path of ['director/','download/','help/']){
+test('home is a landing page, with all four destinations present',()=>{
+  for(const path of ['director/','download/','help/','feedback/']){
     assert.ok(landing.includes('href="'+path+'"'));
     assert.ok(existsSync(new URL(path+'index.html',root)));
   }
@@ -39,4 +39,12 @@ test('portal retains same-origin callback and sibling links',()=>{
   assert.ok(existsSync(new URL('import-parser.mjs',root)));
   assert.ok(portal.includes('href="../"'));
   assert.ok(portal.includes('href="../help/"'));
+});
+
+test('feedback is available to testers and the inbox is inside administration',()=>{
+ for(const path of ['help/','download/','director/'])assert.match(read(path+'index.html'),/href="\.\.\/feedback\/"/);
+ const page=read('feedback/index.html');
+ assert.match(page,/Send Beta Feedback/);
+ assert.match(page,/Unknown/);
+ assert.match(read('director/index.html'),/id="directorAdmin" hidden>.*id="feedbackInbox"/);
 });

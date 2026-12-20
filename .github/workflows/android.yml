@@ -2,6 +2,10 @@ name: Build Android prototype
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "director/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
     inputs:
       publish_beta:
