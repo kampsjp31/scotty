@@ -60,17 +60,48 @@ let liveCatalog=[], liveMembers=[], liveState=null, liveEnsemble='', previewUrl=
 let pdfDoc=null,pdfPage=1,pdfCache=new Map(),drawEpoch=0,pageQueue=null,liveChannel=null,livePolling=false;
 let pdfjsPromise;
 function pdfjs(){return pdfjsPromise??=import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs').then(m=>{m.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';return m;});}
-function cachedPage(n){
- if(!pdfDoc||n<1||n>pdfDoc.numPages)return null;
- if(!pdfCache.has(n)){
-  const doc=pdfDoc,cache=pdfCache;
+let fastChannel=null,fastReady=false,prepared=null;
+function previewCue(page=null){
+ if(!fastReady||!liveState?.active||!canCall())return;
+ const payload={command:liveState.command_id,base:liveState.sync_version,page,song:page==null?liveState.next_song_id:null};
+ void fastChannel.send({type:'broadcast',event:'cue',payload}).catch(()=>{});
+}
+function releasePrepared(){
+ const old=prepared;prepared=null;
+ if(old)void old.work.then(({doc})=>doc.destroy()).catch(()=>{});
+}
+function scoreKey(p){return JSON.stringify([user?.id,liveEnsemble,p.id,p.object_path]);}
+async function loadScore(p){
+ const blob=check(await db.storage.from('scotty-music').download(p.object_path));
+ const pdf=await pdfjs(),doc=await pdf.getDocument({data:new Uint8Array(await blob.arrayBuffer())}).promise;
+ return {blob,doc,cache:new Map()};
+}
+function warmNext(){
+ const next=liveState?.upcoming?.[0];
+ const parts=liveCatalog.filter(p=>p.song_id===next?.song_id);
+ const all=parts.find(p=>p.instrument==='All');
+ const p=next?.shared?all:parts.find(p=>/^(score|director|full score)$/i.test(p.instrument))||all||parts[0];
+ if(!liveState?.active||!p||!canCall()){releasePrepared();return;}
+ const key=scoreKey(p);
+ if(prepared?.key===key)return;
+ releasePrepared();
+ const item=prepared={key,work:loadScore(p)};
+ void item.work.then(async({doc,cache})=>{
+  if(item!==prepared)return;
+  item.first=await cachedPage(1,doc,cache);
+  if(item===prepared&&doc.numPages>1)await cachedPage(2,doc,cache);
+ }).catch(()=>{if(prepared===item)releasePrepared();});
+}
+function cachedPage(n,doc=pdfDoc,cache=pdfCache){
+ if(!doc||n<1||n>doc.numPages)return null;
+ if(!cache.has(n)){
   const promise=(async()=>{const page=await doc.getPage(n),base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(3,2400/Math.max(base.width,base.height))}),canvas=document.createElement('canvas');canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;return canvas;})();
   cache.set(n,promise);void promise.catch(()=>{if(cache.get(n)===promise)cache.delete(n);});
  }
- return pdfCache.get(n);
+ return cache.get(n);
 }
 async function drawPage(n){
- if(!pdfDoc||n<1||n>pdfDoc.numPages)return;
+ if(!doc||n<1||n>doc.numPages)return;
  const ticket=++drawEpoch,doc=pdfDoc;pdfPage=n;
  try{
   const canvas=await cachedPage(n);if(ticket!==drawEpoch||pdfDoc!==doc)return;
@@ -92,7 +123,7 @@ function turnPage(delta){
   const queue=new PageTurnQueue({
    desired:()=>pdfPage,confirmed:()=>liveState?.shared_page,
    valid:()=>pageQueue===queue&&user?.id===account&&liveEnsemble===e&&val('ensemble')===e&&liveState?.active===true&&liveState.command_id===command&&pdfDoc===doc,
-   send:async(target,previous)=>check(await db.from('performance_state').update({shared_page:target}).eq('ensemble_id',e).eq('command_id',command).eq('active',true).eq('shared_page',previous).select('*').maybeSingle()),
+   send:async(target,previous)=>{previewCue(target);return check(await db.from('performance_state').update({shared_page:target}).eq('ensemble_id',e).eq('command_id',command).eq('active',true).eq('shared_page',previous).select('*').maybeSingle());},
    accept:row=>{liveState=row;renderPageStatus();$('connectionStatus').textContent='Connected · page confirmed';},
    failed:error=>{ $('connectionStatus').textContent='Page turn not confirmed · reconnecting';msg(error.message||String(error));if(liveState?.shared_page!=null)void drawPage(liveState.shared_page); }
   });pageQueue=queue;
@@ -113,6 +144,7 @@ function resetPreview(){
 }
 function clearLive(){
   savedSets=[];$('upcomingList').replaceChildren();$('savedSetlist').replaceChildren(new Option('Choose setlist',''));
+  releasePrepared();if(fastChannel){void db.removeChannel(fastChannel);fastChannel=null;fastReady=false;}
   if(liveChannel){void db.removeChannel(liveChannel);liveChannel=null;}liveCatalog=[];liveMembers=[];liveState=null;liveEnsemble='';resetPreview();$('connectionStatus').textContent='';
   $('liveSongs').replaceChildren();$('liveStatus').textContent='Choose an ensemble.';$('livePreviewArea').hidden=true;
 }
@@ -139,6 +171,7 @@ function renderLiveSongs(){
   if(!$('liveSongs').childElementCount){$('liveSongs').textContent='No matching uploaded pieces.';}
 }
 function renderLiveState(){
+  queueMicrotask(warmNext);
   renderPageStatus();
   $('queuedTitle').textContent='Up next: '+(liveState?.next_title||'—');renderUpcoming();
   if(liveState?.performance_name&&document.activeElement!==$('performanceName'))$('performanceName').value=liveState.performance_name;
@@ -156,7 +189,11 @@ async function loadLive(e,catalog,members){
   const state=check(await db.from('performance_state').select('active,title,category,command_id,song_id,performance_name,next_song_id,next_title,shared_page,upcoming,sync_version').eq('ensemble_id',e).maybeSingle());
   if(val('ensemble')!==e)return;
   const changed=liveEnsemble!==e||liveState?.command_id!==state?.command_id;if(changed)resetPreview();
-  if(liveEnsemble!==e||!liveChannel){if(liveChannel)void db.removeChannel(liveChannel);liveChannel=db.channel('scotty-web-'+e+'-'+Date.now()).on('postgres_changes',{event:'*',schema:'public',table:'performance_state',filter:'ensemble_id=eq.'+e},()=>{if(liveEnsemble===e)void refreshLive();}).subscribe(status=>{if(status==='SUBSCRIBED'&&liveEnsemble===e)void refreshLive();});}
+  if(liveEnsemble!==e||!liveChannel){
+   releasePrepared();fastReady=false;if(fastChannel)void db.removeChannel(fastChannel);
+   const channel=fastChannel=db.channel('scotty-fast:'+e,{config:{private:true}});
+   channel.subscribe(status=>{if(channel===fastChannel)fastReady=status==='SUBSCRIBED';});
+   if(liveChannel)void db.removeChannel(liveChannel);liveChannel=db.channel('scotty-web-'+e+'-'+Date.now()).on('postgres_changes',{event:'*',schema:'public',table:'performance_state',filter:'ensemble_id=eq.'+e},()=>{if(liveEnsemble===e)void refreshLive();}).subscribe(status=>{if(status==='SUBSCRIBED'&&liveEnsemble===e)void refreshLive();});}
   liveEnsemble=e;liveCatalog=catalog;liveMembers=members;liveState=state;$('connectionStatus').textContent='Connected';await fetchSetlists();renderLiveState();if(changed&&state?.active&&state.song_id)await previewLive();
 }
 async function previewLive(){
@@ -165,12 +202,12 @@ async function previewLive(){
   resetPreview();const epoch=previewEpoch;
   $('livePreviewStatus').textContent='Loading '+p.instrument+' PDF…';
   try{
-    const blob=check(await db.storage.from('scotty-music').download(p.object_path));
-    if(epoch!==previewEpoch||!user||val('ensemble')!==liveEnsemble)return;
+    const item=prepared?.key===scoreKey(p)?prepared:null;
+    if(item)prepared=null;
+    const {blob,doc,cache}=await (item?.work??loadScore(p));
+    if(epoch!==previewEpoch||!user||val('ensemble')!==liveEnsemble){void doc.destroy();return;}
     previewUrl=URL.createObjectURL(new Blob([blob],{type:'application/pdf'}));
-    const pdf=await pdfjs();const doc=await pdf.getDocument({data:new Uint8Array(await blob.arrayBuffer())}).promise;
-    if(epoch!==previewEpoch||!user){void doc.destroy();return;}
-    pdfDoc=doc;pdfCache=new Map();$('reader').hidden=false;await drawPage(liveState.shared_page??1);
+    pdfDoc=doc;pdfCache=cache;$('reader').hidden=false;await drawPage(liveState.shared_page??1);
     $('livePdfLink').href=previewUrl;$('livePdfLink').hidden=false;
     $('livePreviewStatus').textContent=liveState.shared_page!=null?'Synchronized score · tap either side to turn all pages':'Tap either side to turn your page';
   }catch(err){if(epoch===previewEpoch)$('livePreviewStatus').textContent='Piece was called, but director PDF could not load: '+(err.message||String(err));}
@@ -204,7 +241,21 @@ $('saveSetlist').onclick=()=>run(async()=>{if(editorTarget==='live')await setQue
 bind('loadSetlist',async()=>{const list=chooseSaved();if(confirm('Replace upcoming queue with '+list.name+'?'))await setQueue(list.entries);});
 bind('deleteSetlist',async()=>{const list=chooseSaved();if(confirm('Delete '+list.name+'?')){check(await db.from('setlists').delete().eq('ensemble_id',selected()).eq('id',list.id));await fetchSetlists();}});
 
-bind('launchNext',async()=>{const fresh=liveState;if(!fresh?.active||!fresh.next_song_id)throw Error('Queue a tune first.');const command=crypto.randomUUID();const data=check(await db.rpc('scotty_launch_next',{p_ensemble:selected(),p_expected:fresh.sync_version,p_command:command}));liveState=Array.isArray(data)?data[0]:data;resetPreview();renderLiveState();await previewLive();});
+bind('launchNext',async()=>{
+ const fresh=liveState,e=selected(),account=user?.id;
+ if(!fresh?.active||!fresh.next_song_id)throw Error('Queue a tune first.');
+ const command=crypto.randomUUID();
+ const preview=prepared?.first;
+ if(preview){preview.style.cssText='position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:black;z-index:1000;pointer-events:none';document.body.append(preview);}
+ const timer=setTimeout(()=>preview?.remove(),3000);
+ try{
+  previewCue();
+  const data=check(await db.rpc('scotty_launch_next',{p_ensemble:e,p_expected:fresh.sync_version,p_command:command}));
+  if(user?.id!==account||liveEnsemble!==e)return;
+  liveState=Array.isArray(data)?data[0]:data;
+  resetPreview();renderLiveState();await previewLive();
+ }finally{clearTimeout(timer);preview?.remove();}
+});
 bind('clearNext',()=>queueLive(null));
 bind('liveStart',async()=>{if(liveState?.active&&liveState.title&&!confirm('Clear the current piece and wait?'))return;await writeLive(true);msg('Performance started.');});
 bind('liveStop',async()=>{if(!confirm('End this ensemble performance?'))return;await writeLive(false);msg('Performance ended.');});

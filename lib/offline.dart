@@ -1,3 +1,4 @@
+import 'fast_cues.dart';
 import 'performance_status.dart';
 import 'hybrid.dart';
 import 'dart:typed_data';
@@ -33,6 +34,9 @@ Future<void> bindOfflineAccount(String user) async{
  final dir=await _root();
  await File('${dir.path}/account').writeAsString(user,flush:true);
 }
+String sourceTag(Map part)=>sha256.convert(utf8.encode(part['object_path'] as String)).toString();
+bool matchesSource(Map stored,Map current)=>stored['id']==current['id']&&
+ (stored['source_tag']==null||stored['source_tag']==sourceTag(current));
 class OfflinePack{
  final Directory directory;
  final Map<String,dynamic> data;
@@ -41,7 +45,14 @@ class OfflinePack{
  String get name=>data['name'] as String;
  bool get director=>data['director']==true;
  String? get defaultPart=>data['default_part'] as String?;
- List<Map<String,dynamic>> get parts=>List<Map<String,dynamic>>.from(data['parts'] as List);
+ late final List<Map<String,dynamic>> parts=List<Map<String,dynamic>>.from(data['parts'] as List);
+ late final byId={for(final p in parts)p['id']:p};
+ late final bySong=groupSongs();
+ Map<String,List<Map<String,dynamic>>> groupSongs(){
+  final index=<String,List<Map<String,dynamic>>>{};
+  for(final p in parts){(index[p['song_id'] as String]??=[]).add(p);}
+  return index;
+ }
  bool get valid=>DateTime.tryParse(data['expires_at'] as String? ?? '')?.isAfter(DateTime.now())==true;
  File file(String id){if(!_validId(id))throw StateError('Invalid file ID');return File('${directory.path}/$id.pdf');}
 }
@@ -91,7 +102,7 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
  int total=0;
  Map<String,dynamic>? prior;
  try{prior=jsonDecode(await File('${target.path}/manifest.json').readAsString()) as Map<String,dynamic>;}catch(_){}
- final oldIds=(prior?['parts'] as List? ?? []).map((p)=>p['id']).toSet();
+ final oldIds={for(final p in prior?['parts'] as List? ?? [])p['id']:p};
  try{
   for(int i=0;i<rows.length;i++){
    final p=rows[i];
@@ -99,9 +110,9 @@ Future<void> prepareOfflinePack(SupabaseClient db,String ensembleId,void Functio
    if(!_validId(p['id'])||!_validId(p['song_id']))throw StateError('Invalid music record.');
    progress('Downloading ${i+1} / ${rows.length}: ${p['title']} · ${p['instrument']}');
    final old=File('${target.path}/${p['id']}.pdf'),dest=File('${stage.path}/${p['id']}.pdf');
-   if(oldIds.contains(p['id'])&&await old.exists()){total+=await old.length();if(total>_maxPackBytes)throw StateError('Offline pack exceeds 750 MB.');await old.copy(dest.path);}
+   if(oldIds[p['id']]!=null&&matchesSource(oldIds[p['id']],p)&&await old.exists()){total+=await old.length();if(total>_maxPackBytes)throw StateError('Offline pack exceeds 750 MB.');await old.copy(dest.path);}
    else{final bytes=await db.storage.from('scotty-music').download(p['object_path'] as String).timeout(const Duration(seconds:60));total+=bytes.length;if(total>_maxPackBytes)throw StateError('Offline pack exceeds 750 MB.');await dest.writeAsBytes(bytes,flush:true);}
-   p.remove('object_path');
+   p['source_tag']=sourceTag(p);p.remove('object_path');
   }
   // Recheck membership and account before publishing the snapshot.
   final current=await db.from('ensembles').select('owner_id').eq('id',ensembleId).maybeSingle();
@@ -271,7 +282,8 @@ class _OfflineMusicState extends State<OfflineMusic>{
 /// One local-first view accepts cloud, signed Bluetooth and signed LAN state.
 class OfflineLive extends StatefulWidget{
  final OfflinePack pack;
- const OfflineLive({super.key,required this.pack});
+ final FastCues? sender;
+ const OfflineLive({super.key,required this.pack,this.sender});
  @override State<OfflineLive> createState()=>_OfflineLiveState();
 }
 class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
@@ -294,12 +306,18 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  String get account=>pack.data['user_id'] as String;
  bool get valid=>mounted&&!blocked&&pack.valid;
  bool get onlineAccount=>db?.auth.currentUser?.id==account;
- List<Map<String,dynamic>> get options=>pack.parts.where((p)=>p['song_id']==shownSong).toList();
- List<Map<String,dynamic>> get songs{
-  final seen=<String>{};
-  return pack.parts.where((p)=>seen.add(p['song_id'] as String)).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String));
+ final openings=OpeningPages();
+ FastCues? cues;
+ String? nextPart;
+ bool queuedShared=false;
+ List<Map<String,dynamic>> get options=>pack.bySong[shownSong]??[];
+ late final songs=pack.bySong.values.map((ps)=>ps.first).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String));
+ String? songTitle(String? id)=>pack.bySong[id]?.first['title'] as String?;
+ void warm(){
+  final id=latest?.next;
+  nextPart=id==null?null:preferredPart(id,pack.director?sharedLaunch:queuedShared);
+  if(nextPart!=null)openings.warm(nextPart!,file:pack.file(nextPart!));
  }
- String? songTitle(String? id)=>songs.where((p)=>p['song_id']==id).firstOrNull?['title'] as String?;
  @override void initState(){
   super.initState();WidgetsBinding.instance.addObserver(this);
   try{db=Supabase.instance.client;}catch(_){}
@@ -312,14 +330,19 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   });
   clock=Timer.periodic(const Duration(seconds:1),(_)=>tick());
   fastLan=Timer.periodic(const Duration(milliseconds:400),(_){if(foreground&&valid&&lan&&!pack.director&&latest?.page!=null)unawaited(pollLan());});
-  if(onlineAccount){cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(event){
+  if(onlineAccount){
+   if(!pack.director)cues=FastCues(db!,pack.ensembleId,current:(){
+    if(!foreground||!valid||!onlineAccount||manual||lastAuthorization==null||DateTime.now().difference(lastAuthorization!).inSeconds>=20)return null;
+    return latest;
+   },changed:(){if(mounted)setState((){});});
+   cloudChannel=db!.channel('scotty-hybrid-'+pack.ensembleId+'-'+DateTime.now().microsecondsSinceEpoch.toString()).onPostgresChanges(schema:'public',table:'performance_state',event:PostgresChangeEvent.all,filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'ensemble_id',value:pack.ensembleId),callback:(event){
    if(!foreground||!valid||!onlineAccount)return;
    // Apply authorized full state immediately, including song changes and end.
    // Recheck membership and reconcile with the database on the normal timer.
    final row=event.newRecord;
    if(!pack.director&&lastAuthorization!=null&&DateTime.now().difference(lastAuthorization!).inSeconds<25&&row['sync_version'] is num&&row['command_id'] is String){
     final state=HybridState.fromCloud(pack.ensembleId,row);
-    if(state.newerThan(latest)){final pageOnly=state.command==latest?.command&&state.page!=null&&latest?.page!=null&&state.active==latest?.active;accept(state);if(!cloud&&mounted)setState(()=>cloud=true);if(pageOnly)return;}
+    if(state.newerThan(latest)){queuedShared=nextIsShared(row);accept(state);if(!cloud&&mounted)setState(()=>cloud=true);}return;
    }
    unawaited(syncCloud());
   }).subscribe((status,error){if(status==RealtimeSubscribeStatus.subscribed&&foreground)unawaited(syncCloud());});
@@ -334,7 +357,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   unawaited(syncCloud());
  }
  @override void didChangeAppLifecycleState(AppLifecycleState state){
-  foreground=state==AppLifecycleState.resumed;
+  foreground=state==AppLifecycleState.resumed;if(!foreground)cues?.clear();
   if(foreground){lastCloud=null;lastPresence=null;lastAuthorization=null;tick();}else if(!pack.director){unawaited(presence(false));}
  }
  void tick(){
@@ -391,13 +414,13 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pending?.version==attempted.version)pending=null;
     }
    }else{
-    final row=await client.from('performance_state').select('active,song_id,next_song_id,command_id,performance_name,sync_version,shared_page').eq('ensemble_id',pack.ensembleId).maybeSingle().timeout(const Duration(seconds:4));
+    final row=await client.from('performance_state').select('active,song_id,next_song_id,command_id,performance_name,sync_version,shared_page,upcoming').eq('ensemble_id',pack.ensembleId).maybeSingle().timeout(const Duration(seconds:4));
     if(!valid)return;
     final state=row==null?null:HybridState.fromCloud(pack.ensembleId,row);
-    if(state!=null&&state.newerThan(latest)){pending=null;accept(state);}
+    if(state!=null&&state.newerThan(latest)){pending=null;queuedShared=nextIsShared(row!);accept(state);}
    }
    if(!valid)return;
-   setState(()=>cloud=true);
+   if(!cloud)setState(()=>cloud=true);
    if(foreground&&!pack.director&&(lastPresence==null||DateTime.now().difference(lastPresence!).inSeconds>=12)){lastPresence=DateTime.now();unawaited(presence(!manual));}
    if(pack.director&&(ble||host!=null)&&latest!=null&&lastSent==null)unawaited(sendLocal());
   }catch(_){if(mounted)setState(()=>cloud=false);}
@@ -406,23 +429,28 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  void accept(HybridState state){
   if(!valid||!state.newerThan(latest))return;
   setState((){
-   latest=state;
+   cues?.clear();latest=state;
    if(pack.director){name.text=state.name;queued=state.next;}
    message=state.active?'Following performance':'Performance ended';
    if(!manual&&(shownCommand!=state.command||shownShared!=(state.page!=null)||(state.page!=null&&shownSong!=state.song))){showSong(state.active?state.song:null,state.command,shared:state.page!=null);}
   });
+  warm();
   if(pack.director){lastSent=null;unawaited(sendLocal());}
  }
  void showSong(String? id,String? command,{bool shared=false}){
   shownShared=shared;
-  if(id!=null&&!songs.any((p)=>p['song_id']==id)){message='Called song is not downloaded.';shownSong=id;shownPart=null;shownCommand=command;return;}
+  if(id!=null&&!pack.bySong.containsKey(id)){message='Called song is not downloaded.';shownSong=id;shownPart=null;shownCommand=command;return;}
   shownSong=id;shownCommand=command;
-  final opts=options;
-  if(shared){shownPart=sharedScore(opts)?['id'] as String?;if(shownPart==null)message='Shared score not downloaded. Refresh your music.';return;}
+  shownPart=id==null?null:preferredPart(id,shared);
+  if(shared&&shownPart==null)message='Shared score not downloaded. Refresh your music.';
+ }
+ String? preferredPart(String id,bool shared){
+  final opts=[...?pack.bySong[id]];
+  if(shared)return sharedScore(opts)?['id'] as String?;
   final labels=List<String>.from(pack.data['assigned_parts'] as List? ?? []);
   opts.sort((a,b){final ai=labels.indexOf(a['instrument'] as String),bi=labels.indexOf(b['instrument'] as String);if(ai>=0||bi>=0){if(ai<0)return 1;if(bi<0)return -1;return ai.compareTo(bi);}return (a['instrument'] as String).compareTo(b['instrument'] as String);});
   final preferred=pack.director?'Score':pack.defaultPart;
-  shownPart=opts.isEmpty?null:opts.firstWhere((p)=>pack.director?['score','director','full score'].contains((p['instrument'] as String).toLowerCase()):p['instrument']==preferred,orElse:()=>opts.firstWhere((p)=>p['instrument']!='All',orElse:()=>opts.first))['id'] as String;
+  return opts.isEmpty?null:opts.firstWhere((p)=>pack.director?['score','director','full score'].contains((p['instrument'] as String).toLowerCase()):p['instrument']==preferred,orElse:()=>opts.firstWhere((p)=>p['instrument']!='All',orElse:()=>opts.first))['id'] as String;
  }
  Future<void> receive(Uint8List bytes,String source) async{
   final state=await verifyState(bytes,pack.ensembleId,keys);
@@ -491,6 +519,11 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   final now=DateTime.now().millisecondsSinceEpoch;
   final version=max(now,(latest?.version??0)+1);
   final state=HybridState(ensemble:pack.ensembleId,command:launch||latest==null?newCommandId():latest!.command,name:(performanceName??latest?.name??name.text).trim().isEmpty?'Performance':(performanceName??latest?.name??name.text).trim(),active:active,version:version,song:active?song:null,next:active?next:null,page:active&&song!=null?(launch?page:page??latest?.page):null);
+  final base=latest;
+  if(base!=null&&active&&widget.sender!=null){
+   if(!launch&&page!=null){unawaited(widget.sender!.send(base,page:page));}
+   if(launch&&song!=null&&!sharedLaunch){unawaited(widget.sender!.send(base,song:song));}
+  }
   pending=state;accept(state);unawaited(syncCloud());
  }
  Future<void> namePerformance() async{
@@ -502,11 +535,11 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   final id=await showModalBottomSheet<String>(context:context,isScrollControlled:true,builder:(ctx)=>_SongPicker(songs:songs,title:director?'Queue next tune':'Choose music manually'));
   if(id==null||!valid)return;
   if(director){if(latest?.active!=true){setState(()=>message='Start a named performance first.');return;}updateState(active:true,song:latest?.song,next:id);}
-  else{setState((){manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
+  else{setState((){cues?.clear();manual=true;showSong(id,'manual-$id');});unawaited(presence(false));}
  }
- @override void dispose(){clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));final fast=fastPages;if(fast!=null&&db!=null)unawaited(db!.removeChannel(fast));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
+ @override void dispose(){openings.clear();cues?.dispose();clock?.cancel();fastLan?.cancel();final c=cloudChannel;if(c!=null&&db!=null)unawaited(db!.removeChannel(c));final fast=fastPages;if(fast!=null&&db!=null)unawaited(db!.removeChannel(fast));WidgetsBinding.instance.removeObserver(this);radio.setMethodCallHandler(null);stopRadios();if(!pack.director)unawaited(presence(false));code.dispose();name.dispose();super.dispose();}
  @override Widget build(BuildContext context){
-  final p=options.where((p)=>p['id']==shownPart).firstOrNull;
+  final p=pack.byId[shownPart];
   final shared=!manual&&latest?.page!=null&&shownCommand==latest?.command;
   if(p!=null&&shownPart!=scoreRefPart){scoreRefPart=shownPart;scoreRef=PdfDocumentRefFile(pack.file(p['id'] as String).path);}
   final linked=lastBle!=null||lan||cloud;
@@ -539,12 +572,13 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pack.director&&shared)const Text('Tap left or right edge to turn everyone’s page.'),
      if(pack.director)Wrap(spacing:6,children:[
       if(latest?.active!=true)FilledButton(onPressed:namePerformance,child:const Text('Start')),
-      if(latest?.active==true)...[OutlinedButton(onPressed:()=>selectSong(director:true),child:Text(next==null?'Find next tune':'Next: $next',overflow:TextOverflow.ellipsis)),FilledButton(onPressed:latest?.next==null?null:launchQueued,child:const Text('Launch')),FilterChip(label:const Text('Synchronized score'),selected:sharedLaunch,onSelected:(v)=>setState(()=>sharedLaunch=v))],
+      if(latest?.active==true)...[OutlinedButton(onPressed:()=>selectSong(director:true),child:Text(next==null?'Find next tune':'Next: $next',overflow:TextOverflow.ellipsis)),FilledButton(onPressed:latest?.next==null?null:launchQueued,child:const Text('Launch')),FilterChip(label:const Text('Synchronized score'),selected:sharedLaunch,onSelected:(v)=>setState((){sharedLaunch=v;warm();}))],
      ]),
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
     ],
     Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),documentRef:scoreRef!,page:latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),documentRef:scoreRef!)),
+     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(Platform.isAndroid&&!ble&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!,page:cues?.page??latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!)),
+     if(valid&&!manual&&cues?.song!=null&&cues?.song==latest?.next)Positioned.fill(child:OpeningFrame(openings,nextPart)),
      if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
     ]))),
    ])),
