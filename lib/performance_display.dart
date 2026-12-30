@@ -232,9 +232,18 @@ class _SurfaceState extends State<ScoreSurface> with WidgetsBindingObserver{
  bool visible=false,interacted=false;
  static Future<void> writing=Future.value();
  static Future<File> file(String key)async=>File('${(await getApplicationDocumentsDirectory()).path}/score-$key.json');
- void bars(bool active){if(widget.scope!=null)unawaited(SystemChrome.setEnabledSystemUIMode(active?SystemUiMode.immersiveSticky:SystemUiMode.edgeToEdge));}
+ static int holders=0;
+ static Future<void> systemBars(bool hide)async{
+  try{
+   if(Platform.isAndroid){
+    try{await const MethodChannel('scotty/display').invokeMethod<void>('scoreBars',hide);return;}on MissingPluginException{}
+   }
+   await SystemChrome.setEnabledSystemUIMode(hide?SystemUiMode.immersiveSticky:SystemUiMode.edgeToEdge);
+  }catch(_){}
+ }
+ void bars(bool active){if(widget.scope!=null)unawaited(systemBars(active));}
  @override void didChangeAppLifecycleState(AppLifecycleState state)=>bars(state==AppLifecycleState.resumed);
- @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);bars(true);restore();}
+ @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);if(widget.scope!=null)holders++;bars(true);restore();}
  Future<void> restore()async{
   final key=widget.scope;if(key==null)return;
   try{await writing;final values=jsonDecode(await (await file(key)).readAsString()) as List;
@@ -252,7 +261,7 @@ class _SurfaceState extends State<ScoreSurface> with WidgetsBindingObserver{
   super.didUpdateWidget(old);
   if(old.page!=widget.page){if(save!=null)persist();transform.value=framing(values,widget.size,newPage:true);}
  }
- @override void dispose(){if(save!=null)persist();hide?.cancel();transform.dispose();WidgetsBinding.instance.removeObserver(this);bars(false);super.dispose();}
+ @override void dispose(){if(save!=null)persist();hide?.cancel();transform.dispose();WidgetsBinding.instance.removeObserver(this);if(widget.scope!=null&&--holders==0)bars(false);super.dispose();}
  void reveal(bool show){
   hide?.cancel();setState(()=>visible=show);
   if(show&&!MediaQuery.accessibleNavigationOf(context))hide=Timer(const Duration(seconds:3),(){if(mounted)reveal(false);});

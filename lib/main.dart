@@ -51,6 +51,10 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);if(scottyCloudReady){roleSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((_)=>unawaited(refreshRole()),onError:(Object _){});unawaited(refreshRole());}}
  @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed)unawaited(refreshRole());}
  @override void dispose(){roleSubscription?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
+ Widget settingsPanel()=>ValueListenableBuilder<ThemeMode>(valueListenable:appearance,builder:(_,mode,child)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+ Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
+ SegmentedButton<ThemeMode>(segments:const [ButtonSegment(value:ThemeMode.system,label:Text('System')),ButtonSegment(value:ThemeMode.light,label:Text('Light')),ButtonSegment(value:ThemeMode.dark,label:Text('Dark'))],selected:{mode},onSelectionChanged:(v)=>unawaited(changeTheme(v.first))),
+ const SizedBox(height:24),const Text('Scotty 0.6.4 · Ensemble music pilot'),const Text('Offline access lasts seven days after refresh.'),]));
  String? get group=>uid!=null&&cloudKey.currentState?.selectionAccount==uid?cloudKey.currentState?.selectedEnsemble:null;
  Future<void> openDirector() async {
   await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>DirectorScreen(scope:group)));
@@ -59,13 +63,9 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
  @override Widget build(BuildContext context)=>Scaffold(
  appBar:AppBar(title:const Text('Scotty',style:TextStyle(fontWeight:FontWeight.w800)),actions:[
  IconButton(tooltip:'Help',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const HelpScreen())),icon:const Icon(Icons.help_outline)),
- IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:uid,scope:group))),icon:const Icon(Icons.wifi_off)),
- if(directorAllowed&&uid!=null&&(group==null||cloudKey.currentState?.manages==true))TextButton.icon(onPressed:openDirector,icon:const Icon(Icons.admin_panel_settings_outlined),label:const Text('Director'))]),
- body:IndexedStack(index:uid==null?0:tab,children:[CloudScreen(changed:(){if(mounted)setState(()=>tab=0);},key:cloudKey,active:tab==0),if(group!=null)DownloadedMusic(key:ValueKey((uid,group)),scope:group,active:tab==1,user:uid) else const SizedBox.shrink(),ValueListenableBuilder<ThemeMode>(valueListenable:appearance,builder:(_,mode,child)=>ListView(padding:const EdgeInsets.all(16),children:[
- Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
- SegmentedButton<ThemeMode>(segments:const [ButtonSegment(value:ThemeMode.system,label:Text('System')),ButtonSegment(value:ThemeMode.light,label:Text('Light')),ButtonSegment(value:ThemeMode.dark,label:Text('Dark'))],selected:{mode},onSelectionChanged:(v)=>unawaited(changeTheme(v.first))),
- const SizedBox(height:24),const Text('Scotty 0.6.4 · Ensemble music pilot'),const Text('Music is downloaded from your ensembles. For offline performance, refresh while online before leaving internet coverage. Offline packs expire after seven days. Previously imported personal PDFs have been preserved on disk, but are no longer shown here.'),
- ]))]),
+ if(group!=null||!scottyCloudReady)IconButton(tooltip:'Offline performances',onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>OfflineScreen(signedInUser:uid,scope:group))),icon:const Icon(Icons.wifi_off)),
+ if(directorAllowed&&group!=null&&cloudKey.currentState?.manages==true)TextButton.icon(onPressed:openDirector,icon:const Icon(Icons.admin_panel_settings_outlined),label:const Text('Director'))]),
+ body:IndexedStack(index:group!=null&&tab==1?1:0,children:[CloudScreen(settings:tab==2&&group!=null?settingsPanel():null,changed:(){if(mounted)setState((){if(group==null)tab=0;});},key:cloudKey,active:tab==0),if(group!=null)DownloadedMusic(key:ValueKey((uid,group)),scope:group,active:tab==1,user:uid) else const SizedBox.shrink(),]),
  bottomNavigationBar:group==null?null:NavigationBar(selectedIndex:tab,onDestinationSelected:(v){setState(()=>tab=v);if(v==0)unawaited(refreshRole());},destinations:const [NavigationDestination(icon:Icon(Icons.groups),label:'Performance'),NavigationDestination(icon:Icon(Icons.library_music),label:'My Music'),NavigationDestination(icon:Icon(Icons.settings),label:'Settings')]));
 }
 class DownloadedMusic extends StatefulWidget{
@@ -94,8 +94,8 @@ class _DownloadedMusicState extends State<DownloadedMusic>{
  TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search downloaded music')),
  if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(12),child:Text(message)),
  for(final pack in packs)...[
-  ListTile(leading:const Icon(Icons.folder),title:Text(pack.name),subtitle:Text('${pack.parts.length} PDFs · Available offline'),trailing:const Icon(Icons.check_circle),onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>OfflineMusic(pack:pack)))),
-  if(query.isNotEmpty)for(final p in pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())))ListTile(leading:const Icon(Icons.picture_as_pdf),title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>OfflineMusic(pack:pack,initialPartId:p['id'] as String)))),
+  ListTile(leading:const Icon(Icons.grid_view),title:Text(pack.name),subtitle:Text('${pack.parts.length} PDFs · Available offline'),trailing:const Icon(Icons.check_circle),onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>OfflineMusic(pack:pack)))),
+  for(final p in pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())))ListTile(leading:const Icon(Icons.picture_as_pdf),title:Text(p['title'] as String),subtitle:Text('${p['category']} · ${p['instrument']}'),onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>OfflineMusic(pack:pack,initialPartId:p['id'] as String)))),
  ],
  OutlinedButton.icon(onPressed:load,icon:const Icon(Icons.refresh),label:const Text('Refresh downloads')),
  ]);

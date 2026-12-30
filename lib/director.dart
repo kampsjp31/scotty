@@ -297,7 +297,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
  }
  Future<void> currentScore() async{
   if(!mounted)return;
-  await Navigator.push(context,PageRouteBuilder<void>(transitionDuration:Duration.zero,pageBuilder:(_,animation,secondary)=>OnlineConductor(db:db,ensemble:selected,parts:parts,initialState:performance,scoreCache:scoreCache)));
+  await Navigator.push(context,PageRouteBuilder<void>(transitionDuration:Duration.zero,pageBuilder:(_,animation,secondary)=>OnlineConductor(end:()=>call(null,active:false),db:db,ensemble:selected,parts:parts,initialState:performance,scoreCache:scoreCache)));
   if(mounted)await reloadPerformance();
  }
  Future<void> editSong(Map<String,dynamic> s) async{
@@ -393,7 +393,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   ]))));
   final filtered=songs.where((s)=>('${s['title']} ${s['category']}').toLowerCase().contains(query.toLowerCase())).toList();
   final visibleGrid=filtered.skip(gridPage*24).take(24).toList();
-  return PerformanceAwake(enabled:approved&&tab==0&&performance?['active']==true,child:Scaffold(appBar:AppBar(title:const Text('Director portal'),actions:[if(administrator)IconButton(tooltip:'Administration',onPressed:busy?null:()=>run(()async{await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>AdministrationScreen(db:db,owner:owner)));await load();}),icon:const Icon(Icons.admin_panel_settings)),IconButton(tooltip:'Help',onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const HelpScreen())),icon:const Icon(Icons.help_outline)),IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+  return PerformanceAwake(enabled:approved&&tab==0&&performance?['active']==true,child:Scaffold(appBar:AppBar(title:Text(ensembles.where((e)=>e['id']==ensemble).firstOrNull?['name']??'Director portal',overflow:TextOverflow.ellipsis),actions:[if(administrator)IconButton(tooltip:'Administration',onPressed:busy?null:()=>run(()async{await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>AdministrationScreen(db:db,owner:owner)));await load();}),icon:const Icon(Icons.admin_panel_settings)),IconButton(tooltip:'Help',onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const HelpScreen())),icon:const Icon(Icons.help_outline)),IconButton(onPressed:busy?null:()=>run(load),icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
    if(busy)const LinearProgressIndicator(),
    if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(message)),
    if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
@@ -403,8 +403,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
       onLayout:(v){setState(()=>ensembleGrid=v);unawaited(saveEnsembleGrid(db.auth.currentUser!.id,v));}),
     Wrap(spacing:8,runSpacing:4,children:[
       if(widget.scope==null&&accountDirector)OutlinedButton.icon(onPressed:busy?null:()=>run(create),icon:const Icon(Icons.add),label:const Text('Create ensemble')),
-      if(canCall)OutlinedButton.icon(onPressed:busy?null:()=>run(uploadLogo),icon:const Icon(Icons.image_outlined),label:Text(logos.containsKey(ensemble)?'Change logo':'Upload logo')),
-      if(canCall&&logos.containsKey(ensemble))TextButton(onPressed:busy?null:()=>run(removeLogo),child:const Text('Remove logo')),
+      if(tab==2&&canCall)OutlinedButton.icon(onPressed:busy?null:()=>run(uploadLogo),icon:const Icon(Icons.image_outlined),label:Text(logos.containsKey(ensemble)?'Change logo':'Upload logo')),
+      if(tab==2&&canCall&&logos.containsKey(ensemble))TextButton(onPressed:busy?null:()=>run(removeLogo),child:const Text('Remove logo')),
     ]),
     if(ensemble!=null)...[
      SegmentedButton<int>(segments:[if(canCall)const ButtonSegment(value:0,label:Text('Performance')),const ButtonSegment(value:1,label:Text('Library')),const ButtonSegment(value:2,label:Text('Players'))],selected:{tab},onSelectionChanged:busy?null:(v)=>setState(()=>tab=v.first)),
@@ -526,7 +526,8 @@ class OnlineConductor extends StatefulWidget{
  final List<Map<String,dynamic>> parts;
  final Map<String,dynamic>? initialState;
  final DirectorScoreCache scoreCache;
- const OnlineConductor({super.key,required this.db,required this.ensemble,required this.parts,required this.initialState,required this.scoreCache});
+ final Future<void> Function() end;
+ const OnlineConductor({required this.end,super.key,required this.db,required this.ensemble,required this.parts,required this.initialState,required this.scoreCache});
  @override State<OnlineConductor> createState()=>_OnlineConductorState();
 }
 class _OnlineConductorState extends State<OnlineConductor>{
@@ -633,8 +634,28 @@ class _OnlineConductorState extends State<OnlineConductor>{
   }catch(e){if(mounted)await showActionError(context,e);}
   finally{if(mounted){setState((){busy=false;launchPart=null;});unawaited(refresh());}}
  }
+ Future<void> pickNext(String id,bool shared,{BuildContext? sheet})async{
+  final state=row;
+  if(!allowed||busy||turning||state==null||state['active']!=true||state['next_song_id']==id)return;
+  setState(()=>busy=true);
+  try{
+   final order=[{'song_id':id,'shared':shared},...List.from(state['upcoming']??[])];
+   final result=await widget.db.from('performance_state').update({'upcoming':order}).eq('ensemble_id',widget.ensemble).eq('active',true).eq('sync_version',state['sync_version']).select().maybeSingle();
+   if(result==null)throw StateError('Queue changed. Check the current order and retry.');
+   if(!allowed)return;
+   applyRow(result);
+   if(sheet!=null&&sheet.mounted)Navigator.pop(sheet);
+  }catch(e){if(allowed)await showActionError(context,e);}
+  finally{if(allowed){setState(()=>busy=false);unawaited(refresh());}}
+ }
+ Widget catalog({BuildContext? sheet}){
+  final songs={for(final p in widget.parts)p['song_id'] as String:p['title'] as String};
+  return _CueCatalog(songs:songs,head:row?['next_song_id'],enabled:!busy&&!turning&&row?['active']==true,
+   canShare:(id)=>sharedScore(widget.parts.where((p)=>p['song_id']==id))!=null,
+   queue:(id,shared)=>pickNext(id,shared,sheet:sheet));
+ }
  Future<void> launch() async{
-  if(!allowed||busy||turning||row==null)return;setState(()=>busy=true);
+  if(!allowed||busy||turning||row?['active']!=true||row?['next_song_id']==null)return;setState(()=>busy=true);
   try{
    final command=newCommandId();
    final part=directorScorePart(widget.parts.where((p)=>p['song_id']==row!['next_song_id']).toList(),shared:nextIsShared(row!));
@@ -651,9 +672,46 @@ class _OnlineConductorState extends State<OnlineConductor>{
  @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(appBar:immersive?null:AppBar(title:Row(children:[if(row?['active']==true)const Padding(padding:EdgeInsets.only(right:8),child:LiveBadge()),Expanded(child:Text(row?['title'] as String? ?? 'Performance',overflow:TextOverflow.ellipsis))]),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),body:SafeArea(child:Column(children:[
  if(!immersive)Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:Text(connected?'$followers recently following online':'Reconnecting · last music retained',style:Theme.of(context).textTheme.bodySmall)),
  if(!immersive)ListTile(title:Text('Up next: ${row?['next_title']??'—'}'),subtitle:Text(row?['shared_page']!=null?'Synchronized score':'Individual parts'),trailing:FilledButton(onPressed:busy||turning||row?['next_song_id']==null?null:launch,child:const Text('Launch next'))),
- if(!immersive)Wrap(spacing:8,children:[TextButton(onPressed:busy||turning||row?['active']!=true?null:()=>editOrder(),child:const Text('Edit queue')),TextButton(onPressed:busy||turning||row?['next_song_id']==null?null:()=>editOrder(skip:true),child:const Text('Skip next'))]),
+ if(!immersive)SizedBox(height:48,child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+ if(MediaQuery.sizeOf(context).width<900)TextButton(onPressed:busy||turning||row?['active']!=true?null:()=>showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,builder:(ctx)=>Padding(padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(ctx).bottom),child:FractionallySizedBox(heightFactor:.78,child:catalog(sheet:ctx)))),child:const Text('Find next tune')),
+ TextButton(onPressed:busy||turning||row?['active']!=true?null:()=>editOrder(),child:const Text('Edit queue')),TextButton(onPressed:busy||turning||row?['next_song_id']==null?null:()=>editOrder(skip:true),child:const Text('Skip next')),
+ if(row?['active']==true)PerformanceButton(compact:true,enabled:!busy&&!turning,active:true,start:(){},end:()async{
+  if(!allowed||busy||turning)return;
+  setState(()=>busy=true);
+  try{await widget.end();if(mounted)Navigator.pop(context);}catch(e){if(mounted)await showActionError(context,e);}finally{if(mounted)setState(()=>busy=false);}
+ }),
+ ]))),
  if(error.isNotEmpty)Text(error),
  if(busy||turning)const LinearProgressIndicator(minHeight:2),
- Expanded(child:Stack(children:[Positioned.fill(child:document==null||row?['active']!=true?OpeningFrame(widget.scoreCache.openings,row?['active']==true?partId:null,page:page,fallback:const Center(child:Text('Waiting for music or score unavailable.'))):SharedScoreViewer(openings:widget.scoreCache.openings,partId:partId,key:ValueKey(loadedCommand),documentRef:document!,page:page,onTurn:turn)),if(launchPart!=null)Positioned.fill(child:OpeningFrame(widget.scoreCache.openings,launchPart)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))]))
+ Expanded(child:Row(children:[Expanded(child:Stack(children:[Positioned.fill(child:document==null||row?['active']!=true?OpeningFrame(widget.scoreCache.openings,row?['active']==true?partId:null,page:page,fallback:const Center(child:Text('Waiting for music or score unavailable.'))):SharedScoreViewer(openings:widget.scoreCache.openings,partId:partId,key:ValueKey(loadedCommand),documentRef:document!,page:page,onTurn:turn)),if(launchPart!=null)Positioned.fill(child:OpeningFrame(widget.scoreCache.openings,launchPart)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))])),if(!immersive&&MediaQuery.sizeOf(context).width>=900)SizedBox(width:310,child:catalog())]))
  ]))));
+}
+
+class _CueCatalog extends StatefulWidget{
+ final Map<String,String> songs;
+ final String? head;
+ final bool enabled;
+ final bool Function(String) canShare;
+ final Future<void> Function(String,bool) queue;
+ const _CueCatalog({required this.songs,required this.head,required this.enabled,required this.canShare,required this.queue});
+ @override State<_CueCatalog> createState()=>_CueCatalogState();
+}
+class _CueCatalogState extends State<_CueCatalog>{
+ String query='';
+ bool shared=false,waiting=false;
+ @override Widget build(BuildContext context){
+  final songs=widget.songs.entries.where((e)=>e.value.toLowerCase().contains(query)).toList();
+  return Column(children:[
+   TextField(decoration:const InputDecoration(labelText:'Find next tune',prefixIcon:Icon(Icons.search)),onChanged:(s)=>setState(()=>query=s.trim().toLowerCase())),
+   SwitchListTile(title:const Text('Synchronized score'),value:shared,onChanged:(v)=>setState(()=>shared=v)),
+   Expanded(child:ListView.builder(itemCount:songs.length,itemBuilder:(_,i){
+    final item=songs[i],id=item.key,queued=id==widget.head,missing=shared&&!widget.canShare(id);
+    return ListTile(key:ValueKey(id),selected:queued,title:Text(item.value),subtitle:Text(queued?'Queued next':missing?'Needs All PDF':'Queue next'),
+    onTap:queued||missing||waiting||!widget.enabled?null:()async{
+     setState(()=>waiting=true);
+     try{await widget.queue(id,shared);}finally{if(mounted)setState(()=>waiting=false);}
+    });
+   })),
+  ]);
+ }
 }
