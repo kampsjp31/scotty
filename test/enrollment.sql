@@ -56,3 +56,35 @@ begin
  assert not has_table_privilege('authenticated','scotty_private.enrollment','select');
  assert not has_function_privilege('anon','public.join_ensemble(text,text,text)','execute');
 end $$;
+do $$
+declare d uuid:=gen_random_uuid(); other_d uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); other_e uuid:=gen_random_uuid(); u uuid:=gen_random_uuid(); staff uuid:=gen_random_uuid(); c text;
+begin
+ insert into auth.users(id,email,is_anonymous) select x,x||'@example.invalid',false from unnest(array[d,other_d,u,staff])x;
+ insert into public.director_roles(user_id,role) values(d,'director'),(other_d,'director');
+ insert into public.ensembles(id,owner_id,name) values(e,d,'QA'),(other_e,other_d,'QA');
+ insert into public.memberships(ensemble_id,user_id,instrument,instruments,member_type) values(e,staff,'Horn',array['Horn'],'staff'),(other_e,u,'Horn',array['Horn'],'member');
+ perform set_config('request.jwt.claim.sub',d::text,true);
+ set local role authenticated;
+ c:=public.manage_enrollment(e,'save',array['Flute'])->>'code';
+ begin perform public.manage_enrollment(other_e,'close');raise exception 'Other ensemble managed';exception when raise_exception then assert sqlerrm='Director required';end;
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ assert public.join_ensemble(c,'Flute','Same name')->>'id'=e::text;
+ assert not exists(select from public.memberships where ensemble_id=e and user_id=staff);
+ assert not scotty_private.can_read_part(e,'Horn');
+ assert scotty_private.can_read_part(e,'Flute');
+ assert scotty_private.can_read_part(e,'All');
+ assert not exists(select from public.beta_feedback);
+ perform set_config('request.jwt.claim.sub',staff::text,true);
+ begin perform public.manage_enrollment(e);raise exception 'Unauthorized code visibility';exception when raise_exception then assert sqlerrm='Director required';end;
+ begin update public.memberships set member_type='director' where ensemble_id=e and user_id=u;exception when insufficient_privilege or raise_exception then null;end;
+ assert (select member_type from public.memberships where ensemble_id=e and user_id=u)='member';
+ perform set_config('request.jwt.claim.sub',d::text,true);
+ update public.memberships set instruments=array['Horn'] where ensemble_id=e and user_id=u;
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ assert not scotty_private.can_read_part(e,'Flute');
+ perform set_config('request.jwt.claim.sub',d::text,true);
+ delete from public.memberships where ensemble_id=e and user_id=u;
+ reset role;
+ assert exists(select from public.memberships where ensemble_id=other_e and user_id=u);
+ assert exists(select from auth.users where id=u);
+end $$;
