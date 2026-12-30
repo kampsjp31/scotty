@@ -57,6 +57,7 @@ class OfflinePack{
   return index;
  }
  bool get valid=>DateTime.tryParse(data['expires_at'] as String? ?? '')?.isAfter(DateTime.now())==true;
+ String scope(Map p)=>"${data['user_id']}/$ensembleId/${p['id']}/${p['source_tag']}";
  File file(String id){if(!_validId(id))throw StateError('Invalid file ID');return File('${directory.path}/$id.pdf');}
 }
 Future<List<OfflinePack>> readOfflinePacks({String? signedInUser}) async{
@@ -271,13 +272,13 @@ class _OfflineMusicState extends State<OfflineMusic>{
  OfflinePack get pack=>widget.pack;
  void open(Map<String,dynamic> p){
   if(!pack.valid){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Offline pack expired. Refresh online.')));return;}
-  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>MusicReaderScreen(title:'${p['title']} · ${p['instrument']}',documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))));
+  Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>MusicReaderScreen(scope:pack.scope(p),title:'${p['title']} · ${p['instrument']}',documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))));
  }
  @override Widget build(BuildContext context){
   final visible=pack.parts.where((p)=>('${p['title']} ${p['instrument']} ${p['category']}').toLowerCase().contains(query.toLowerCase())).toList()..sort((a,b)=>(a['title'] as String).compareTo(b['title'] as String));
   final gridParts=visible.skip(gridPage*24).take(24).toList();
   final initial=pack.parts.where((p)=>p['id']==widget.initialPartId).firstOrNull;
-  if(initial!=null&&pack.valid)return MusicReaderScreen(title:'${initial['title']} · ${initial['instrument']}',documentRef:PdfDocumentRefFile(pack.file(initial['id'] as String).path));
+  if(initial!=null&&pack.valid)return MusicReaderScreen(scope:pack.scope(initial),title:'${initial['title']} · ${initial['instrument']}',documentRef:PdfDocumentRefFile(pack.file(initial['id'] as String).path));
   return Scaffold(appBar:AppBar(title:Text(pack.name),actions:[IconButton(tooltip:grid?'List view':'Thumbnail view',onPressed:(){setState((){grid=!grid;gridPage=0;});unawaited(saveThumbnailPreference('player',pack.data['user_id'] as String?,grid));},icon:Icon(grid?Icons.view_list:Icons.grid_view))]),body:ListView(padding:const EdgeInsets.all(12),children:[
    TextField(onChanged:(v)=>setState((){query=v;gridPage=0;}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Find downloaded music')),
    if(grid)GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:190,childAspectRatio:.68,crossAxisSpacing:8,mainAxisSpacing:8),itemCount:gridParts.length,itemBuilder:(context,i){final p=gridParts[i];return Card(child:InkWell(onTap:()=>open(p),child:Column(children:[Expanded(child:MusicThumbnail(documentRef:PdfDocumentRefFile(pack.file(p['id'] as String).path))),Padding(padding:const EdgeInsets.all(6),child:Text('${p['title']} · ${p['instrument']}',maxLines:2,overflow:TextOverflow.ellipsis))])));})
@@ -335,7 +336,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  Map<String,String> keys={};
  String? publicKey,shownSong,shownPart,shownCommand,queued;
  bool sharedLaunch=false,shownShared=false;
- bool cloud=false,ble=false,lan=false,cloudBusy=false,radioBusy=false,lanBusy=false,manual=false,immersive=false,blocked=false,foreground=true;
+ bool cloud=false,ble=false,lan=false,cloudBusy=false,radioBusy=false,lanBusy=false,manual=false,immersive=true,blocked=false,foreground=true;
  DateTime? lastBle,lastLan,lastSent,lastCloud,lastPresence,lastAuthorization;
  RealtimeChannel? cloudChannel,fastPages;
  PdfDocumentRef? scoreRef;
@@ -613,8 +614,8 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
  ({String label,Color color}) get quality{
   final local=pack.director?wifiPeers>0||blePeers>0:lan||lastBle!=null;
   if(!blocked&&(local||cloud)){
-   if((!pack.director&&lan)||(pack.director&&wifiPeers>0)||(cloud&&(cloudMs??999)<500))return (label:'Excellent',color:Colors.green);
-   return (label:'Fair',color:Colors.amber);
+   if((!pack.director&&lan)||(pack.director&&wifiPeers>0)||(cloud&&(cloudMs??999)<500))return (label:local?'Wi-Fi':'Internet',color:Colors.green);
+   return (label:local?'Bluetooth':'Internet',color:Colors.amber);
   }
   if(!blocked&&DateTime.now().difference(lastLink).inSeconds<15)return (label:'Reconnecting',color:Colors.orange);
   return (label:'Disconnected',color:Colors.red);
@@ -635,10 +636,11 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
   final p=pack.byId[shownPart];
   final shared=!manual&&latest?.page!=null&&shownCommand==latest?.command;
   if(p!=null&&shownPart!=scoreRefPart){scoreRefPart=shownPart;scoreRef=PdfDocumentRefFile(pack.file(p['id'] as String).path);}
+  final full=immersive&&p!=null&&valid&&!pack.director;
   final linked=lastBle!=null||lan||cloud;
   final next=songTitle(latest?.next);
   return PerformanceAwake(child:Scaffold(
-   appBar:immersive?null:AppBar(toolbarHeight:42,title:Text(p?['title'] as String? ?? pack.name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
+   appBar:full?null:AppBar(toolbarHeight:42,title:Text(p?['title'] as String? ?? pack.name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
     TextButton(onPressed:details,child:Row(mainAxisSize:MainAxisSize.min,children:[
      Icon(Icons.circle,size:10,color:quality.color),const SizedBox(width:5),
      Text(quality.label),if(pack.director)Text(' · $wifiPeers Wi-Fi · $blePeers BLE',style:const TextStyle(fontSize:11)),
@@ -655,7 +657,7 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
     ]),
    ]),
    body:SafeArea(child:Column(children:[
-    if(!immersive)...[
+    if(!full)...[
      Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
       if(pack.director&&valid&&latest?.active==true)const Padding(padding:EdgeInsets.only(right:8),child:LiveBadge()),
       Expanded(child:Text(blocked?message:manual?'Manual mode':pack.director?(latest?.active==true?latest!.name:'No performance started'):!linked?'Reconnecting · last music retained':latest?.active!=true?'Waiting for director':next!=null?'Up next: $next':shared?'Following director’s page':'Following director',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
@@ -670,9 +672,9 @@ class _OfflineLiveState extends State<OfflineLive> with WidgetsBindingObserver{
      if(pack.director&&codes.isNotEmpty)ExpansionTile(title:const Text('Local Wi-Fi session codes'),children:[for(final c in codes)ListTile(title:SelectableText(c),trailing:IconButton(onPressed:()=>Clipboard.setData(ClipboardData(text:c)),icon:const Icon(Icons.copy)))]),
     ],
     Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(bluetooth==null&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!,page:cues?.page??latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!)),
+     Positioned.fill(child:!valid||p==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message,textAlign:TextAlign.center),if(!pack.director&&!blocked)TextButton(onPressed:()=>selectSong(director:false),child:const Text('Choose downloaded music')),if(bluetooth==null&&!blocked)TextButton(onPressed:enableBluetooth,child:const Text('Enable Bluetooth'))]))):shared?SharedScoreViewer(scope:pack.director?null:pack.scope(p),heading:p['title'],menu:()=>setState(()=>immersive=!immersive),key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!,page:cues?.page??latest!.page!,onTurn:pack.director?(page)=>updateState(active:true,song:latest!.song,next:latest!.next,page:page):null):MusicReader(scope:pack.director?null:pack.scope(p),heading:p['title'],menu:()=>setState(()=>immersive=!immersive),key:ValueKey('$shownCommand-$shownPart'),openings:openings,partId:shownPart,documentRef:scoreRef!)),
      if(valid&&!manual&&cues?.song!=null&&cues?.song==latest?.next)Positioned.fill(child:OpeningFrame(openings,nextPart)),
-     if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
+       if(immersive&&(manual?'Manual selection':!linked?'Reconnecting · last music retained':'').isNotEmpty)Positioned(left:0,bottom:0,child:IgnorePointer(child:Material(child:Text(manual?'Manual selection':!linked?'Reconnecting · last music retained':'')))),
     ]))),
    ])),
   ));
