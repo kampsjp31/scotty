@@ -233,7 +233,8 @@ Future<Map<String,dynamic>> pollOfflineSession(String code,String ensemble) asyn
 
 class OfflineScreen extends StatefulWidget{
  final String? signedInUser;
- const OfflineScreen({super.key,this.signedInUser});
+ final String? scope;
+ const OfflineScreen({this.scope,super.key,this.signedInUser});
  @override State<OfflineScreen> createState()=>_OfflineScreenState();
 }
 class _OfflineScreenState extends State<OfflineScreen>{
@@ -241,7 +242,7 @@ class _OfflineScreenState extends State<OfflineScreen>{
  String message='Loading downloaded music…';
  @override void initState(){super.initState();unawaited(load());}
  Future<void> load() async{
-  try{final p=await readOfflinePacks(signedInUser:widget.signedInUser);if(mounted)setState((){packs=p;message=p.isEmpty?'No valid offline packs. Prepare your ensemble while connected to the internet.':'';});}
+  try{final p=await readOfflinePacks(signedInUser:widget.signedInUser);if(mounted)setState((){packs=p.where((v)=>v.valid&&(widget.scope==null||v.ensembleId==widget.scope)).toList();message=packs.isEmpty?'No valid offline packs. Prepare your ensemble while connected to the internet.':'';});}
   catch(_){if(mounted)setState(()=>message='Could not open offline music.');}
  }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Offline performances'),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
@@ -691,5 +692,3 @@ class _SongPickerState extends State<_SongPicker>{
   Expanded(child:ListView(children:[for(final p in widget.songs.where((p)=>('${p['title']} ${p['category']}').toLowerCase().contains(query.toLowerCase())))ListTile(title:Text(p['title'] as String),subtitle:Text(p['category'] as String),onTap:()=>Navigator.pop(context,p['song_id'] as String))])),
  ])));
 }
-
-

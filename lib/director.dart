@@ -1,3 +1,4 @@
+import 'enrollment.dart';
 import 'director_status.dart';
 import 'fast_cues.dart';
 import 'action_feedback.dart';
@@ -20,7 +21,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'offline.dart';
 
 class DirectorScreen extends StatefulWidget{
- const DirectorScreen({super.key});
+ final String? scope;
+ const DirectorScreen({this.scope,super.key});
  @override State<DirectorScreen> createState()=>_DirectorScreenState();
 }
 class _DirectorScreenState extends State<DirectorScreen>{
@@ -98,6 +100,7 @@ class _DirectorScreenState extends State<DirectorScreen>{
   for(final e in available){final type=co.where((m)=>m['ensemble_id']==e['id']).firstOrNull?['member_type'];if(role!=null&&(e['owner_id']==uid||type=='director'))rows.add({...e,'manage_role':'director'});else if(type=='staff')rows.add({...e,'manage_role':'staff'});}
   if(!mounted||db.auth.currentUser?.id!=uid)return;
   final view=data[3] as bool;
+  if(widget.scope!=null)rows.removeWhere((r)=>r["id"]!=widget.scope);
   final selectedBefore=data[4] as String?;
   final images=data[5] as Map<String,String>;
   final ensembleView=data[6] as bool;
@@ -394,11 +397,11 @@ class _DirectorScreenState extends State<DirectorScreen>{
    if(message.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(message)),
    if(db.auth.currentUser==null)const Text('Sign in under Ensembles first.'),
    if(db.auth.currentUser!=null&&approved)...[
-    EnsemblePicker(ensembles:ensembles,logos:logos,selected:ensemble,grid:ensembleGrid,
+    if(widget.scope==null)EnsemblePicker(ensembles:ensembles,logos:logos,selected:ensemble,grid:ensembleGrid,
       onSelect:busy?null:(id)=>unawaited(run(()=>chooseDirectorEnsemble(id))),
       onLayout:(v){setState(()=>ensembleGrid=v);unawaited(saveEnsembleGrid(db.auth.currentUser!.id,v));}),
     Wrap(spacing:8,runSpacing:4,children:[
-      if(accountDirector)OutlinedButton.icon(onPressed:busy?null:()=>run(create),icon:const Icon(Icons.add),label:const Text('Create ensemble')),
+      if(widget.scope==null&&accountDirector)OutlinedButton.icon(onPressed:busy?null:()=>run(create),icon:const Icon(Icons.add),label:const Text('Create ensemble')),
       if(canCall)OutlinedButton.icon(onPressed:busy?null:()=>run(uploadLogo),icon:const Icon(Icons.image_outlined),label:Text(logos.containsKey(ensemble)?'Change logo':'Upload logo')),
       if(canCall&&logos.containsKey(ensemble))TextButton(onPressed:busy?null:()=>run(removeLogo),child:const Text('Remove logo')),
     ]),
@@ -429,7 +432,8 @@ class _DirectorScreenState extends State<DirectorScreen>{
       if(canCall)OutlinedButton.icon(onPressed:busy?null:()=>run(()async{await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>DevicePairingsScreen(db:db,ensemble:selected)));await detail();}),icon:const Icon(Icons.tablet),label:const Text('Ensemble devices')),
       FilledButton.icon(onPressed:busy?null:()=>run(()=>editPlayer(null)),icon:const Icon(Icons.person_add),label:const Text('Invite player')),
       const Text('Joined players'),
-      for(final p in members)ListTile(title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')} · ${readyPack(p)?'Downloaded':'Not reported'}'),trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)=>run(()=>v=='type'?changeMemberType(p,false):v=='remove'?removePlayer(p,false):v=='info'?memberDetails(p):editPlayer(p,pending:false)),itemBuilder:(_)=>[const PopupMenuItem(value:'info',child:Text('View details')),if(canCall||!['director','staff'].contains(p['member_type']))... [const PopupMenuItem(value:'details',child:Text('Edit assignments')),if(canCall&&p['device_mode']==null)const PopupMenuItem(value:'type',child:Text('Change member type')),const PopupMenuItem(value:'remove',child:Text('Remove member'))]])),
+      if(canCall)FilledButton.icon(onPressed:busy?null:()=>run(()=>enrollmentSettings(context,db,selected)),icon:const Icon(Icons.key),label:const Text('Ensemble code')),
+      for(final p in members)ListTile(leading:possibleDuplicate(p,members)?const Tooltip(message:'Possible duplicate · verify before removing',child:Icon(Icons.person_search)):null,title:Text((p['display_name']??p['email']??'Player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')} · ${readyPack(p)?'Downloaded':'Not reported'}'),trailing:PopupMenuButton<String>(enabled:!busy,onSelected:(v)=>run(()=>v=='type'?changeMemberType(p,false):v=='remove'?removePlayer(p,false):v=='info'?memberDetails(p):editPlayer(p,pending:false)),itemBuilder:(_)=>[const PopupMenuItem(value:'info',child:Text('View details')),if(canCall||!['director','staff'].contains(p['member_type']))... [const PopupMenuItem(value:'details',child:Text('Edit assignments')),if(canCall&&p['device_mode']==null)const PopupMenuItem(value:'type',child:Text('Change member type')),const PopupMenuItem(value:'remove',child:Text('Remove member'))]])),
       const Text('Pending invitations'),
       for(final p in invites)Card(child:Column(children:[ListTile(title:Text((p['display_name']??p['email']??'Pending player') as String),subtitle:Text('${p['member_type']} · ${(p['instruments'] as List).join(', ')}'),onTap:busy?null:()=>run(()=>editPlayer(p)),trailing:canCall?IconButton(onPressed:busy?null:()=>run(()=>changeMemberType(p,true)),icon:const Icon(Icons.more_vert)):null),Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>Clipboard.setData(ClipboardData(text:'Join Scotty: https://scottyup.com/download/ — code: ${p['code']}')),child:const Text('Copy invitation')),TextButton(onPressed:busy?null:()=>run(()async{await db.from('invites').update({'expires_at':DateTime.now().toUtc().add(const Duration(days:6,hours:23)).toIso8601String()}).eq('ensemble_id',selected).eq('code',p['code']);await detail();}),child:const Text('Renew')),TextButton(onPressed:busy?null:()=>run(()=>removePlayer(p,true)),child:const Text('Revoke'))])])),
      ],
@@ -652,5 +656,3 @@ class _OnlineConductorState extends State<OnlineConductor>{
  Expanded(child:Stack(children:[Positioned.fill(child:document==null||row?['active']!=true?OpeningFrame(widget.scoreCache.openings,row?['active']==true?partId:null,page:page,fallback:const Center(child:Text('Waiting for music or score unavailable.'))):SharedScoreViewer(openings:widget.scoreCache.openings,partId:partId,key:ValueKey(loadedCommand),documentRef:document!,page:page,onTurn:turn)),if(launchPart!=null)Positioned.fill(child:OpeningFrame(widget.scoreCache.openings,launchPart)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))]))
  ]))));
 }
-
-
