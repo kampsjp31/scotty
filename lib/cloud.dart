@@ -1,3 +1,5 @@
+import 'edit_fields.dart';
+import 'enrollment.dart';
 import 'action_feedback.dart';
 import 'dart:async';
 import 'live_performance.dart';
@@ -12,9 +14,17 @@ const scottyKey='sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt';
 const scottyCallback='com.scottyapp.scotty://login-callback';
 bool scottyCloudReady=false;
 
+String? eligibleGroup(List<Map<String,dynamic>> rows,String? wanted,{required bool paired}){
+ if(paired)return rows.length==1 ? rows.single['id'] as String : null;
+ return rows.any((r)=>r['id']==wanted) ? wanted : null;
+}
+bool currentContext(String? account,String? expected,int ticket,int generation)=>account!=null&&account==expected&&generation==ticket;
+
 class CloudScreen extends StatefulWidget {
   final bool active;
-  const CloudScreen({super.key,this.active=true});
+  final Widget? settings;
+  final VoidCallback? changed;
+  const CloudScreen({this.settings,this.changed,super.key,this.active=true});
   @override
   CloudScreenState createState()=>CloudScreenState();
 }
@@ -25,6 +35,15 @@ class CloudScreenState extends State<CloudScreen> {
   bool busy=false, pendingRefresh=false, joiningPerformance=false;
   String status='';
   String? selectedEnsemble;
+  bool choosing=false,canCreate=false;
+  String? recent;
+  int epoch=0;
+  void switchGroup(){
+    epoch++;
+    setState((){choosing=true;selectedEnsemble=null;parts=[];preferences=[];status='';});
+    widget.changed?.call();
+  }
+  bool get manages=>ensembles.any((e)=>e['id']==selectedEnsemble&&e['owner_id']==db.auth.currentUser?.id)||memberships.any((m)=>m['ensemble_id']==selectedEnsemble&&['staff','director'].contains(m['member_type']));
   Map<String,String> logos={};
   bool ensembleGrid=true;
   String? selectionAccount;
@@ -36,12 +55,18 @@ class CloudScreenState extends State<CloudScreen> {
     authSubscription=db.auth.onAuthStateChange.listen((state){
       if(!mounted)return;
       if(state.event==AuthChangeEvent.signedOut){
+        switchGroup();
         setState((){ensembles=[];parts=[];memberships=[];preferences=[];logos={};selectedEnsemble=null;selectionAccount=null;status='';});
       } else if(state.event==AuthChangeEvent.signedIn){
+        if(selectionAccount!=db.auth.currentUser?.id){
+          epoch++;choosing=true;
+          setState((){ensembles=[];parts=[];memberships=[];preferences=[];logos={};selectedEnsemble=null;selectionAccount=null;status='';});
+          widget.changed?.call();
+        }
         if(busy){pendingRefresh=true;}else{refresh();}
       }
     },onError:(Object error){if(mounted)setState(()=>status='Sign-in could not finish. Please try again.');});
-    if(db.auth.currentUser!=null)refresh();
+    if(db.auth.currentUser!=null){selectionAccount=db.auth.currentUser!.id;refresh();}
   }
   @override
   void dispose(){authSubscription?.cancel();email.dispose();password.dispose();invite.dispose();super.dispose();}
@@ -61,19 +86,34 @@ class CloudScreenState extends State<CloudScreen> {
   Future<void> load({bool download=true}) async {
     final id=db.auth.currentUser?.id;
     if(id==null)return;
-    final e=await db.from('ensembles').select('id,name,owner_id').order('name');
-    if(db.auth.currentUser?.id==id)await bindOfflineAccount(id);
-    final p=await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').order('title');
-    final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type,device_mode,display_name').eq('user_id',id);
-    final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);
-    final images=await readEnsembleLogos(db);
+    final ticket=++epoch;
+    bool current()=>mounted&&currentContext(db.auth.currentUser?.id,id,ticket,epoch);
+    List<Map<String,dynamic>> e;
+    try{
+     e=await db.from('ensembles').select('id,name,owner_id').order('name').timeout(const Duration(seconds:8));
+    }catch(_){
+     final packs=await readOfflinePacks(signedInUser:id);
+     if(!current())return;
+     setState((){ensembles=[for(final p in packs)if(p.valid){'id':p.ensembleId,'name':p.name}];selectionAccount=id;selectedEnsemble=db.auth.currentUser!.isAnonymous&&ensembles.isNotEmpty ? ensembles.first['id'] : (ensembles.any((r)=>r['id']==selectedEnsemble) ? selectedEnsemble : null);status='Offline · Open downloaded music or offline performances';});
+     widget.changed?.call();return;
+    }
+    if(!current())return;
+    await bindOfflineAccount(id);
     final saved=await readSelectedEnsemble(id);
+    final creator=!db.auth.currentUser!.isAnonymous&&await db.from('director_roles').select('role').eq('user_id',id).maybeSingle()!=null;
+    final wanted=selectedEnsemble??(choosing?null:saved);
+    final group=eligibleGroup(e,wanted,paired:db.auth.currentUser!.isAnonymous);
+    final p=group==null?<Map<String,dynamic>>[]:await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').eq('ensemble_id',group).order('title');
+    final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type,device_mode,display_name').eq('user_id',id);
+    final prefs=group==null?<Map<String,dynamic>>[]:await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id).eq('ensemble_id',group);
+    if(!current())return;
+    final images=await readEnsembleLogos(db);
     final layout=await readEnsembleGrid(id);
-    if(mounted && db.auth.currentUser?.id==id)setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);logos=images;selectedEnsemble=chooseEnsemble(ensembles,saved??(selectionAccount==id?selectedEnsemble:null));ensembleGrid=layout;selectionAccount=id;});
+    if(!current())return;setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);logos=images;selectedEnsemble=group;recent=saved;canCreate=creator;ensembleGrid=layout;selectionAccount=id;});widget.changed?.call();
     if(db.auth.currentUser?.isAnonymous==true&&e.isEmpty){await clearOfflinePacks();if(mounted)setState(()=>status='Device pairing revoked or incomplete. Sign out and pair with a new code.');return;}
     if(!download)return;
     // Refresh downloaded repertoire on sign-in or explicit refresh; existing PDFs are reused.
-    for(final ensemble in e){if(!mounted||db.auth.currentUser?.id!=id)return;try{await prepareOfflinePack(db,ensemble['id'] as String,(s){if(mounted)setState(()=>status=s);});}catch(_){if(mounted)setState(()=>status='Some music could not be downloaded. Retry offline preparation before performance.');}}
+    for(final ensemble in e.where((r)=>r["id"]==group)){if(!mounted||db.auth.currentUser?.id!=id)return;try{await prepareOfflinePack(db,ensemble['id'] as String,(s){if(current())setState(()=>status=s);});}catch(_){if(current())setState(()=>status='Some music could not be downloaded. Retry offline preparation before performance.');}}
   }
   List<String> defaultChoices(Map<String,dynamic> m){
     final assigned=List<String>.from(m['instruments'] as List);
@@ -106,7 +146,7 @@ class CloudScreenState extends State<CloudScreen> {
   void selectEnsemble(String id){
     final user=db.auth.currentUser?.id;
     if(user==null||!ensembles.any((e)=>e['id']==id))return;
-    setState(()=>selectedEnsemble=id);unawaited(saveSelectedEnsemble(user,id));
+    setState((){selectedEnsemble=id;choosing=false;});widget.changed?.call();unawaited(saveSelectedEnsemble(user,id));unawaited(refresh());
   }
   Future<void> google()=>run(()async{
     final launched=await db.auth.signInWithOAuth(
@@ -145,6 +185,13 @@ class CloudScreenState extends State<CloudScreen> {
   });
   Future<void> join()=>run(()async{
     final code=invite.text.trim();
+    if(code.replaceAll(RegExp(r'[\s-]'),'').length==8){
+      final group=await joinByCode(context,db,code);
+      if(group==null||!mounted)return;
+      choosing=false;selectedEnsemble=group;invite.clear();
+      await saveSelectedEnsemble(db.auth.currentUser!.id,group);await load();return;
+    }
+    choosing=false;
     if(!RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(code)){
       if(mounted)await showActionError(context,'Paste the complete invitation code from your director.');
       return;
@@ -222,18 +269,16 @@ class CloudScreenState extends State<CloudScreen> {
           FilledButton.tonal(onPressed:busy?null:pairDevice,child:const Text('Pair device')),
         ]),
       ]else...[
-        Row(children:[Expanded(child:Text('Ensembles',style:theme.textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold))),
+        Row(children:[Expanded(child:Text(e==null?'Choose ensemble':widget.settings!=null?'Settings':'Performance',style:theme.textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold))),
           IconButton(tooltip:'Refresh assigned music',onPressed:busy?null:refresh,icon:const Icon(Icons.refresh))]),
         if(busy)const LinearProgressIndicator(),
-        ActivePerformanceNotices(key:ValueKey(user.id),db:db,account:user.id,visible:widget.active,ensembles:ensembles.where((e)=>memberships.any((m)=>m['ensemble_id']==e['id'])).toList(),onJoin:(e)=>unawaited(follow(e))),
+        if(widget.settings==null&&e!=null)ActivePerformanceNotices(key:ValueKey((user.id,selectedEnsemble)),db:db,account:user.id,visible:widget.active,ensembles:ensembles.where((e)=>e["id"]==selectedEnsemble&&memberships.any((m)=>m['ensemble_id']==e['id'])).toList(),onJoin:(e)=>unawaited(follow(e))),
         if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(status)),
         if(e!=null)...[
-          EnsemblePicker(ensembles:ensembles,logos:logos,selected:selectedEnsemble,grid:ensembleGrid,
-            onSelect:busy?null:selectEnsemble,onLayout:(v){setState(()=>ensembleGrid=v);unawaited(saveEnsembleGrid(user.id,v));}),
-          const SizedBox(height:16),
+          ListTile(title:Text(e['name']),trailing:user.isAnonymous?null:TextButton(onPressed:busy?null:switchGroup,child:const Text('Switch'))),
           for(final m in memberships.where((m)=>m['ensemble_id']==e['id']))...[
             Text('${m['member_type']} · '+(m['instruments'] as List).join(', '),style:theme.textTheme.titleMedium),
-            if(m['device_mode']!='fixed'&&defaultChoices(m).isNotEmpty)
+            if(widget.settings!=null&&m['device_mode']!='fixed'&&defaultChoices(m).isNotEmpty)
               Padding(padding:const EdgeInsets.symmetric(vertical:8),child:DropdownButtonFormField<String>(
                 key:ValueKey("${e['id']}-${defaultPart(m)}-${defaultChoices(m).join('|')}"),
                 initialValue:defaultPart(m),isExpanded:true,decoration:const InputDecoration(labelText:'Default performance part'),
@@ -241,20 +286,30 @@ class CloudScreenState extends State<CloudScreen> {
                 onChanged:busy?null:(i)=>saveDefault(m,i))),
             if(m['member_type']=='section leader')OutlinedButton(onPressed:busy?null:()=>sectionReadiness(e),child:const Text('Section readiness')),
           ],
-          if(memberships.any((m)=>m['ensemble_id']==e['id']))
+          if(widget.settings==null&&memberships.any((m)=>m['ensemble_id']==e['id']))
             FilledButton.icon(style:FilledButton.styleFrom(minimumSize:const Size.fromHeight(52)),
               onPressed:busy?null:()=>follow(e),icon:const Icon(Icons.sensors),label:const Text('Follow live performance')),
-          OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,e['id'] as String,(s){if(mounted)setState(()=>status=s);})),icon:const Icon(Icons.download),label:const Text('Prepare offline music')),
+          if(widget.settings!=null)OutlinedButton.icon(onPressed:busy?null:()=>run(()=>prepareOfflinePack(db,e['id'] as String,(s){if(mounted)setState(()=>status=s);})),icon:const Icon(Icons.download),label:const Text('Prepare offline music')),
+        ]else if(ensembles.isNotEmpty)...[
+          for(final row in ensembles)Card(child:ListTile(leading:EnsembleLogo(name:row['name'],data:logos[row['id']],size:44),title:Text(row['name']),subtitle:recent==row['id']?const Text('Recent'):null,trailing:const Icon(Icons.chevron_right),onTap:busy?null:()=>selectEnsemble(row['id']))),
         ]else if(!busy)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(children:[
           const Icon(Icons.groups_outlined,size:44),const SizedBox(height:8),Text('No ensembles yet',style:theme.textTheme.titleLarge),
           Text(user.isAnonymous?'Ask your director for a new pairing code if this device was revoked.':'Use an invitation code from your director to join an ensemble.',textAlign:TextAlign.center),
         ]))),
-        if(!user.isAnonymous)ExpansionTile(initiallyExpanded:ensembles.isEmpty,leading:const Icon(Icons.add_circle_outline),title:Text(ensembles.isEmpty?'Join ensemble':'Join another ensemble'),children:[
-          TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Invitation code')),
+        if(e==null&&canCreate&&!user.isAnonymous)TextButton.icon(icon:const Icon(Icons.add),label:const Text('Create ensemble'),onPressed:busy?null:()=>run(()async{
+          final fields=await editFields(context,'Create ensemble',['Ensemble name'],[''],limits:[120]);
+          if(fields==null||fields.first.isEmpty||!mounted||user.id!=db.auth.currentUser?.id)return;
+          final result=await db.from('ensembles').insert({'name':fields.first}).select('id').single();
+          if(!mounted||user.id!=db.auth.currentUser?.id)return;
+          selectedEnsemble=result['id'];choosing=false;
+          await saveSelectedEnsemble(user.id,selectedEnsemble!);await load(download:false);
+        })),
+        if(e==null&&!user.isAnonymous)ExpansionTile(initiallyExpanded:ensembles.isEmpty,leading:const Icon(Icons.add_circle_outline),title:Text(ensembles.isEmpty?'Join ensemble':'Join another ensemble'),children:[
+          TextField(controller:invite,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Ensemble or invitation code')),
           FilledButton(onPressed:busy?null:join,child:const Text('Join ensemble')),
         ]),
-        const Divider(),
-        ExpansionTile(leading:const Icon(Icons.person_outline),title:Text(user.isAnonymous?'Paired device':'Account'),
+        if(widget.settings!=null)widget.settings!,
+        if(e==null||widget.settings!=null)ExpansionTile(leading:const Icon(Icons.person_outline),title:Text(user.isAnonymous?'Paired device':'Account'),
           subtitle:Text(user.email??(user.isAnonymous?'Ensemble-owned device':'Signed in')),children:[
           TextButton(onPressed:busy?null:()=>run(()async{await clearOfflinePacks();await db.auth.signOut(scope:SignOutScope.local);if(mounted)setState((){ensembles=[];parts=[];memberships=[];preferences=[];logos={};selectedEnsemble=null;selectionAccount=null;});}),child:Text(user.isAnonymous?'Unpair on this device':'Sign out')),
         ]),

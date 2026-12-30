@@ -28,6 +28,20 @@
 #feedbackInbox textarea{padding:10px;border:1px solid #526581;border-radius:8px;margin:6px 0}
 #feedbackInbox img{display:block;max-width:100%;margin:12px auto}
 .feedbackText{white-space:pre-wrap}
+*{box-sizing:border-box;min-width:0}main{max-width:1440px;overflow-wrap:anywhere}button,input,select,textarea{max-width:100%;min-height:44px}button:disabled{opacity:.53;cursor:default}button:focus-visible,summary:focus-visible{outline:3px solid #ffcf73;outline-offset:2px}
+#enrollment{margin-bottom:20px}#enrollment label,#allowedParts{display:block;margin:12px 0}#allowedParts{width:min(100%,32rem);background:#101827;color:white;font:inherit;padding:10px}
+#stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,32%);gap:18px}#catalog{grid-column:2;grid-row:1;height:64vh;overflow:auto}#livePreviewArea{grid-column:1;grid-row:1}#liveSongs{overflow:auto}#catalog summary{font-weight:bold;padding:12px 0}#liveCanvas{max-height:60vh!important}#livePreviewStatus,#queuedTitle,#liveTune,#liveName{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
+#workspace.choosing :is(.navtabs,#liveSection,#librarySection,#playersSection,#uploadSection,#bulkSection){display:none}
+@media(max-width:760px){main,section{padding:10px}#stage{display:flex;flex-direction:column-reverse}#catalog{height:auto}#catalog[open]{position:fixed;inset:8% 4% 0;background:#202f46;box-shadow:0 0 0 100vmax #0009;padding:16px;z-index:15;border-radius:12px}#catalog summary{position:sticky;top:0;background:#202f46}#liveStatus,.navtabs{flex-wrap:wrap}#liveStart{min-height:44px;margin:4px 0}}
+#cueBar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:8px;background:#1e293b;position:sticky;top:0;z-index:5;padding:6px 0}
+#cueBar:has(#liveStatus[hidden]){display:none}
+#cueBar #liveStatus{padding:8px}#cueBar #liveTune{margin:2px 0;font-size:1.18rem}
+#launchNext{background:#91b5ff;font-weight:bold;color:#122441;min-height:52px}#queuedTitle{margin:0}
+#liveName,#liveDetail{font-size:.9rem;display:inline-block;max-width:100%;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#liveSection:has(#liveStatus:not([hidden]))>h2{display:none}
+#liveStart.ending{width:auto;min-height:44px;font-size:1rem;margin:4px 0}
+#livePreviewArea h3{margin:4px 0}#livePreviewStatus{min-height:1.5em;margin:4px 0}
+@media(max-width:760px){#cueBar{grid-template-columns:minmax(0,1fr) auto}#liveStatus{grid-column:1/-1}#cueBar #liveDetail{display:none}#launchNext{font-size:.9rem}}
 </style>
 <main><nav aria-label="Site navigation" style="display:flex;flex-wrap:wrap;gap:16px;font-size:14px"><a href="../" style="color:#b2cbff">← Scotty home</a><a href="../download/" style="color:#b2cbff">App downloads</a><a href="../help/" style="color:#b2cbff">Help guides</a><a href="../feedback/" style="color:#b2cbff">Beta feedback</a></nav><h1>Scotty | Director</h1><small>Director dashboard · development pilot · test accounts and original music only</small><details><summary>Help and workflow</summary><ol><li>Choose or create an ensemble.</li><li>Upload authorized PDFs in Library or Upload. Use the instrument All for a common score.</li><li>Invite players in Players. Each musician opens Ensembles, joins, and refreshes assigned music. Ensemble-owned devices can pair using a one-time code.</li><li>In Performance, start a named session, queue a piece or load a saved setlist, then launch next.</li><li>For a handbell choir, choose Synchronized score while queuing. The director and following devices display the same PDF page. Tap a score edge to turn it.</li><li>For offline performance, refresh music before leaving internet coverage. Use the native hybrid performance controls. Account changes and saved setlists require an internet connection.</li></ol></details><p id="msg" role="status"></p>
 <section id="login"><button id="googleSignin">Continue with Google</button><p>Recommended: use your own Google account. No Scotty confirmation email is needed. Google sign-in requires the provider to be enabled in Supabase.</p><details><summary>Alternative: email sign-in</summary><label>Email <input id="email" type="email" autocomplete="email"></label><button id="signin">Email me a sign-in link</button><p>Use an authorized test address. Copy the email sign-in link and open it in this same browser tab. The test email service has a low sending limit.</p></details><p><small>Your session survives refreshes in this tab. Sign out when finished, especially on a shared computer.</small></p></section>
@@ -38,22 +52,22 @@
 <div id="ensembleLogoControls" class="ensemble-logo-controls" hidden><label>Logo <input id="ensembleLogoFile" type="file" accept="image/png,image/jpeg"></label><button id="uploadEnsembleLogo">Upload / change logo</button><button id="removeEnsembleLogo" hidden>Remove logo</button></div>
 <details id="newEnsemble"><summary>Create ensemble</summary><input id="ensembleName" placeholder="New ensemble name" maxlength="120"> <button id="create">Create ensemble</button></details></section>
 <nav class="navtabs" aria-label="Director views"><button id="tabLive" aria-selected="true">Performance</button><button id="tabLibrary" aria-selected="false">Library</button><button id="tabPlayers" aria-selected="false">Players</button><button id="tabUpload" aria-selected="false">Upload</button></nav><section id="liveSection" style="border:2px solid #526581"><h2>Scotty Live — Performance</h2>
-<div id="liveStatus" role="status" aria-live="polite" hidden>
+<div id="cueBar"><div id="liveStatus" role="status" aria-live="polite" hidden>
 <span id="liveBadge">● LIVE</span><span id="liveName"></span>
 <strong id="liveTune"></strong><span id="liveDetail"></span>
 </div>
-<label id="liveNameField">Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label>
+<h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button></div><label id="liveNameField">Performance name <input id="performanceName" maxlength="120" placeholder="e.g. Spring concert"></label>
 <button id="liveStart">Start Performance</button>
-<details><summary>How to run a performance</summary><p>Students with Scotty open see a live performance notice and can tap Join performance. Call any piece to send its matching part to every following device. Students turn their own pages in individual-part mode. For synchronized full-score page turns, upload the shared PDF as All and enable Synchronized score.</p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared iPhone, iPad or Android device with Scotty 0.6.3. Allow nearby connections and leave the app open. The website can continue queuing and launching songs.</p></details>
-<p id="connectionStatus" role="status"></p><p id="readinessSummary" role="status"></p><h3 id="queuedTitle">Up next: —</h3><button id="launchNext">Launch next tune</button> <button id="clearNext">Clear queue</button>
+<details><summary>How to run a performance</summary><p>Students with Scotty open see a live performance notice and can tap Join performance. Call any piece to send its matching part to every following device. Students turn their own pages in individual-part mode. For synchronized full-score page turns, upload the shared PDF as All and enable Synchronized score.</p><p>For Bluetooth or local Wi-Fi redundancy, open the native director hybrid performance screen on a prepared iPhone, iPad or Android device with Scotty 0.6.4. Allow nearby connections and leave the app open. The website can continue queuing and launching songs.</p></details>
+<p id="connectionStatus" role="status"></p><p id="readinessSummary" role="status"></p> <button id="clearNext">Clear queue</button>
 <details id="setlistPanel"><summary>Setlists and upcoming queue</summary><div id="upcomingList"></div><button id="editUpcoming">Edit upcoming order</button><label>Saved setlist <select id="savedSetlist"><option value="">New setlist</option></select></label><button id="newSetlist">New</button> <button id="editSetlist">Edit</button> <button id="loadSetlist">Load into queue</button> <button id="deleteSetlist">Delete setlist</button>
-<dialog id="setlistDialog" style="max-width:90vw;width:550px;background:#1e293b;color:#e5edf8;border:1px solid #526581;border-radius:12px"><form method="dialog"><h3 id="setlistHeading">Edit order</h3><label id="setlistNameLabel">Name <input id="setlistName" maxlength="120"></label><label>Add piece <select id="setlistSong"></select></label><label><input id="setlistShared" type="checkbox"> Synchronized score</label><button type="button" id="addSetlistPiece">Append piece</button><div id="setlistEntries" style="max-height:45vh;overflow:auto"></div><p id="setlistError" role="alert"></p><button type="button" id="saveSetlist">Save</button> <button>Cancel</button></form></dialog></details><label><input type="checkbox" id="sharedLaunch"> Synchronized score for next piece</label><h3>Find next tune</h3><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
-<div id="liveSongs"></div>
+<dialog id="setlistDialog" style="max-width:90vw;width:550px;background:#1e293b;color:#e5edf8;border:1px solid #526581;border-radius:12px"><form method="dialog"><h3 id="setlistHeading">Edit order</h3><label id="setlistNameLabel">Name <input id="setlistName" maxlength="120"></label><label>Add piece <select id="setlistSong"></select></label><label><input id="setlistShared" type="checkbox"> Synchronized score</label><button type="button" id="addSetlistPiece">Add piece / add again</button><div id="setlistEntries" style="max-height:45vh;overflow:auto"></div><p id="setlistError" role="alert"></p><button type="button" id="saveSetlist">Save</button> <button>Cancel</button></form></dialog></details><label><input type="checkbox" id="sharedLaunch"> Synchronized score for next piece</label><div id="stage"><details id="catalog"><summary>Find next tune</summary><label>Search repertoire <input id="liveSearch" type="search" placeholder="Search song title or category"></label>
+<div id="liveSongs"></div></details>
 <div id="livePreviewArea" hidden><h3>Director's music</h3><label>View <select id="livePreviewPart"></select></label> <button id="livePreviewButton">Load PDF</button>
 <p id="livePreviewStatus" role="status"></p><a id="livePdfLink" target="_blank" rel="noopener" hidden style="color:#91b5ff">Open PDF in another tab</a>
-<div id="reader" hidden style="position:relative;background:#fff;text-align:center;touch-action:manipulation"><canvas id="liveCanvas" aria-label="Director score page" style="display:block;width:100%;height:auto;max-height:80vh;object-fit:contain;margin:auto"></canvas><button id="prevPage" aria-label="Previous page" style="position:absolute;left:4px;top:45%;opacity:.8">‹</button><button id="nextPage" aria-label="Next page" style="position:absolute;right:4px;top:45%;opacity:.8">›</button><div id="pageIndicator" style="background:#142034;color:white;padding:4px"></div></div></div></section><section id="librarySection" hidden><div class="lib-heading"><h2>Music library</h2><button id="libraryUpload">Import music</button></div>
+<div id="reader" hidden style="position:relative;background:#fff;text-align:center;touch-action:manipulation"><canvas id="liveCanvas" aria-label="Director score page" style="display:block;width:100%;height:auto;max-height:80vh;object-fit:contain;margin:auto"></canvas><button id="prevPage" aria-label="Previous page" style="position:absolute;left:4px;top:45%;opacity:.8">‹</button><button id="nextPage" aria-label="Next page" style="position:absolute;right:4px;top:45%;opacity:.8">›</button><div id="pageIndicator" style="background:#142034;color:white;padding:4px"></div></div></div></div></section><section id="librarySection" hidden><div class="lib-heading"><h2>Music library</h2><button id="libraryUpload">Import music</button></div>
 <p id="libraryCount"></p><label>Search songs <input id="librarySearch" type="search" placeholder="Title, category or instrument"></label><label>Category <select id="libraryCategory"><option value="">All categories</option></select></label>
-<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><h2>Player roster</h2><details id="devicePanel"><summary>Ensemble-owned devices</summary><label>Device label <input id="deviceName" maxlength="120"></label><label>Authorized part labels <input id="deviceParts" maxlength="2000" placeholder="All or Trumpet 1; Trumpet 2"></label><label>Assignment <select id="deviceMode"><option value="fixed">Fixed part</option><option value="loaner">Loaner</option></select></label><button id="createDeviceCode">Create one-time pairing code</button><div id="pairedDevices"></div><div id="deviceCodes"></div></details><p>Add a musician or import a roster. Assign Trumpet, Alto Sax, Trombone or Percussion (or a specific chair in one of those sections) to grant access to the section's parts. Players choose their default part in Scotty. Other instrument labels retain exact matching. Pending invitations expire after seven days and can be renewed. Send each player their private code; invitations with an email must be redeemed with that verified email.</p>
+<div id="libraryEditor" class="lib-editor" hidden></div><div id="librarySongs"></div></section><section id="playersSection" hidden><div id="enrollment" hidden></div><h2>Player roster</h2><details id="devicePanel"><summary>Ensemble-owned devices</summary><label>Device label <input id="deviceName" maxlength="120"></label><label>Authorized part labels <input id="deviceParts" maxlength="2000" placeholder="All or Trumpet 1; Trumpet 2"></label><label>Assignment <select id="deviceMode"><option value="fixed">Fixed part</option><option value="loaner">Loaner</option></select></label><button id="createDeviceCode">Create one-time pairing code</button><div id="pairedDevices"></div><div id="deviceCodes"></div></details><p>Add a musician or import a roster. Assign Trumpet, Alto Sax, Trombone or Percussion (or a specific chair in one of those sections) to grant access to the section's parts. Players choose their default part in Scotty. Other instrument labels retain exact matching. Pending invitations expire after seven days and can be renewed. Send each player their private code; invitations with an email must be redeemed with that verified email.</p>
 <label>Name <input id="inviteName" maxlength="200" placeholder="Player name"></label><label>Email (optional) <input id="inviteEmail" type="email" maxlength="320"></label><label>Assigned parts (separate with semicolons) <input id="inviteInstrument" placeholder="Trumpet 2; or Percussion" maxlength="2000" list="instrumentChoices"></label><button id="makeInvite">Add player / generate invite</button>
 <details><summary>Import CSV roster</summary><p>Required columns: name, email, instruments. Separate multiple instruments using semicolons inside the instruments column. Review the preview before creating invitations. Existing email addresses will be skipped.</p><button id="rosterTemplate">Download CSV template</button><label>CSV file <input id="rosterFile" type="file" accept=".csv,text/csv"></label><div id="rosterPreview"></div><button id="rosterImport">Create reviewed invitations</button></details>
 <p id="inviteStatus" role="status" aria-live="polite"></p><label>Find players <input id="playerSearch" type="search" placeholder="Name, email, instrument"></label><h3>Joined players</h3><div id="members"></div><h3>Pending invitations</h3><div id="invites"></div></section>
@@ -75,7 +89,40 @@ const resetInbox=reviewInbox(db,document.getElementById('feedbackInbox'));
 const $=id=>document.getElementById(id), val=id=>$(id).value.trim(), msg=s=>{$('msg').textContent=s;$('msg').style.cssText=s?'position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:20;max-width:90vw;padding:12px;background:#263750;border-radius:8px;box-shadow:0 4px 12px #0008':'';};
 let user=null,busy=false;
 function check(r){if(r.error)throw r.error;return r.data;}
-async function run(fn){if(busy)return;busy=true;$('ensemble').disabled=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);msg('');try{await fn()}catch(e){const message=e.code==='over_email_send_rate_limit'?'Email sending limit reached. Try again later.':e.message||String(e);msg(message);alert(message)}finally{busy=false;$('ensemble').disabled=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
+function cueControls(){
+ const live=!!liveState?.active, ready=live&&!!liveState.next_song_id;
+ for(const id of ['loadSetlist','editUpcoming'])$(id).disabled=busy||!live;
+ for(const id of ['launchNext','clearNext'])$(id).disabled=busy||!ready;
+ for(const b of $('liveSongs').querySelectorAll('button'))b.disabled=busy||!live||b.dataset.song===liveState?.next_song_id;
+}
+async function enrollment(e,action='read',restore_id=null){
+ const root=$('enrollment');
+ if(!canCall()){root.hidden=true;return;}
+ const options=['save','rotate'].includes(action)?[...new Set($('allowedParts').value.split('\n').map(x=>x.trim()).filter(Boolean))]:null;
+ const account=user.id;
+ const r=check(await db.rpc('manage_enrollment',{e,action,options,restore_id}));
+ if(user?.id!==account||e!==val('ensemble'))return;
+ root.hidden=false;root.replaceChildren(libEl('h3',r.enabled?'Ensemble code · '+r.code:'Enrollment closed'));
+ const button=(label,fn)=>{const b=libEl('button',label);b.onclick=()=>run(fn);root.append(b)};
+ if(r.enabled){
+  button('Copy code',async()=>{await navigator.clipboard.writeText(r.code);msg('Code copied')});
+  button('Close enrollment',()=>enrollment(e,'close'));
+ }
+ const field=document.createElement('textarea');field.id='allowedParts';field.rows=5;field.value=r.choices.join('\n');
+ const label=libEl('label','Joinable instruments · one per line');label.htmlFor=field.id;
+ root.append(label,field);
+ button('Save and open',()=>enrollment(e,'save'));
+ if(r.code)button('Replace code and open',async()=>{if(confirm('Invalidate the old code and open enrollment?'))await enrollment(e,'rotate')});
+ for(const p of r.removed)button('Allow '+p.name+' to rejoin',()=>enrollment(e,'restore',p.id));
+}
+function duplicatePlayer(p){
+ const norm=x=>String(x||'').trim().toLowerCase().replace(/\s+/g,' ');
+ return !p.device_mode&&rosterMembers.some(m=>m.user_id!==p.user_id&&!m.device_mode&&['display_name','email'].some(k=>norm(p[k])&&norm(p[k])===norm(m[k])));
+}
+const narrow=matchMedia('(max-width:760px)');
+$('catalog').open=!narrow.matches;
+narrow.onchange=()=>{$('catalog').open=!narrow.matches;};
+async function run(fn){if(busy)return;busy=true;$('ensemble').disabled=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);msg('');try{await fn()}catch(e){const message=e.code==='over_email_send_rate_limit'?'Email sending limit reached. Try again later.':e.message||String(e);msg(message);alert(message)}finally{busy=false;$('ensemble').disabled=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);cueControls()}}
 const bind=(id,fn)=>$(id).onclick=()=>run(fn);
 function row(root,text,action,fn){const p=document.createElement('p');p.textContent=text+' ';if(action){const b=document.createElement('button');b.textContent=action;b.onclick=()=>run(fn);p.append(b)}root.append(p)}
 function selected(){const e=val('ensemble');if(!e)throw Error('Create or select an ensemble first.');return e;}
@@ -181,6 +228,7 @@ function clearLive(){
   $('liveSongs').replaceChildren();renderPageStatus();$('performanceName').value='';$('livePreviewArea').hidden=true;
 }
 function renderLiveSongs(){
+  const focusId=document.activeElement?.dataset?.song;
   $('liveSongs').replaceChildren();
   const filter=val('liveSearch').toLowerCase();
   const groups=new Map();
@@ -197,12 +245,12 @@ function renderLiveSongs(){
     if(missing.length){const warning=document.createElement('small');warning.style.color='#f6c57b';warning.textContent='Missing assigned parts: '+missing.join(', ');d.append(warning,document.createElement('br'));}
     const b=document.createElement('button');const queued=liveState?.active&&liveState.next_song_id===g.song_id;
     if(queued){d.style.background='rgba(145,181,255,.16)';d.style.borderRadius='8px';d.style.padding='12px';}
-    b.textContent=queued?'Queued next':'Queue next';b.style.width='100%';b.onclick=()=>run(async()=>{if(missing.length&&!confirm('Some assigned instruments have no part. Call anyway?'))return;await queueLive(g);});d.append(b);
-    $('liveSongs').append(d);
+    b.dataset.song=g.song_id;b.disabled=busy||!liveState?.active||queued;b.textContent=queued?'Queued next':'Queue next';b.style.width='100%';b.onclick=()=>run(async()=>{if(missing.length&&!confirm('Some assigned instruments have no part. Queue anyway?'))return;await queueLive(g);if(narrow.matches){$("catalog").open=false;$("catalog").querySelector("summary").focus();}});d.append(b);
+    $('liveSongs').append(d);if(focusId===g.song_id){if(b.disabled)$('liveSearch').focus({preventScroll:true});else b.focus({preventScroll:true});}
   }
   if(!$('liveSongs').childElementCount){$('liveSongs').textContent='No matching uploaded pieces.';}
 }
-function renderLiveState(){
+function renderLiveState(){cueControls();
   queueMicrotask(warmNext);
   renderPageStatus();
   $('queuedTitle').textContent='Up next: '+(liveState?.next_title||'—');renderUpcoming();
@@ -263,8 +311,8 @@ function canShare(id){return liveCatalog.filter(p=>p.song_id===id&&p.instrument=
 function renderUpcoming(){const root=$('upcomingList');root.replaceChildren();for(const entry of liveState?.upcoming||[]){const el=document.createElement('div');el.textContent=pieceTitle(entry.song_id)+(entry.shared?' · Shared score':' · Individual parts');root.append(el);}}
 async function fetchSetlists(){savedSets=canCall()?check(await db.from('setlists').select('*').eq('ensemble_id',selected()).order('name')):[];const select=$('savedSetlist'),old=select.value;select.replaceChildren(new Option('Choose setlist',''));for(const list of savedSets)select.append(new Option(list.name,list.id));if(savedSets.some(l=>l.id===old))select.value=old;}
 function chooseSaved(){const list=savedSets.find(l=>l.id===val('savedSetlist'));if(!list)throw Error('Choose a saved setlist.');return list;}
-async function setQueue(order){if(!canCall()||!liveState?.active)throw Error('Start a performance first.');const next=check(await db.from('performance_state').update({upcoming:order}).eq('ensemble_id',selected()).eq('sync_version',liveState.sync_version).select('*').maybeSingle());if(!next)throw Error('Performance changed. Refresh and try again.');liveState=next;renderLiveState();}
-async function queueLive(g){if(!g){if(confirm('Clear the upcoming queue?'))await setQueue([]);return;}const shared=$('sharedLaunch').checked;if(shared&&!canShare(g.song_id))throw Error('Upload the common score as All first.');await setQueue([{song_id:g.song_id,shared},...(liveState?.upcoming||[])]);}
+async function setQueue(order){if(!canCall()||!liveState?.active)throw Error('Start a performance first.');const next=check(await db.from('performance_state').update({upcoming:order}).eq('ensemble_id',selected()).eq('sync_version',liveState.sync_version).select('*').maybeSingle());if(!next){await loadLive(selected(),liveCatalog,liveMembers);throw Error('Queue changed. Review it and retry.');}liveState=next;renderLiveState();}
+async function queueLive(g){if(!liveState?.active||g&&liveState.next_song_id===g.song_id)return;if(!g){if(confirm('Clear the upcoming queue?'))await setQueue([]);return;}const shared=$('sharedLaunch').checked;if(shared&&!canShare(g.song_id))throw Error('Upload the common score as All first.');await setQueue([{song_id:g.song_id,shared},...(liveState?.upcoming||[])]);}
 function openSetEditor(list,live=false){editorTarget=live?'live':list?.id||null;editorEntries=(live?liveState?.upcoming||[]:list?.entries||[]).map(e=>({...e}));$('setlistHeading').textContent=live?'Edit upcoming order':'Edit setlist';$('setlistNameLabel').hidden=live;$('setlistName').value=list?.name||'';$('setlistError').textContent='';const select=$('setlistSong');select.replaceChildren();for(const [id,title] of new Map(liveCatalog.map(p=>[p.song_id,p.title])))select.append(new Option(title,id));$('setlistShared').checked=false;renderSetEditor();$('setlistDialog').showModal();}
 function renderSetEditor(){const root=$('setlistEntries');root.replaceChildren();editorEntries.forEach((e,i)=>{const item=document.createElement('div');item.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #526581';const name=document.createElement('span');name.textContent=pieceTitle(e.song_id)+(e.shared?' · Shared':' · Individual');item.append(name);for(const [label,fn] of [['↑',()=>{if(i>0)[editorEntries[i],editorEntries[i-1]]=[editorEntries[i-1],editorEntries[i]]}],['↓',()=>{if(i<editorEntries.length-1)[editorEntries[i],editorEntries[i+1]]=[editorEntries[i+1],editorEntries[i]]}],['Mode',()=>{if(canShare(e.song_id))e.shared=!e.shared}],['Remove',()=>editorEntries.splice(i,1)]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{fn();renderSetEditor()};item.append(b);}root.append(item);});}
 $('addSetlistPiece').onclick=()=>{const id=val('setlistSong'),shared=$('setlistShared').checked;if(!id||editorEntries.length>=300||shared&&!canShare(id)){$('setlistError').textContent='Choose a piece with a shared All PDF, or use individual mode. Maximum 300 pieces.';return;}$('setlistError').textContent='';editorEntries.push({song_id:id,shared});renderSetEditor();};
@@ -283,10 +331,11 @@ bind('launchNext',async()=>{
  if(preview){preview.style.cssText='position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:black;z-index:1000;pointer-events:none';document.body.append(preview);}
  const timer=setTimeout(()=>preview?.remove(),3000);
  try{
-  previewCue();
   const data=check(await db.rpc('scotty_launch_next',{p_ensemble:e,p_expected:fresh.sync_version,p_command:command}));
   if(user?.id!==account||liveEnsemble!==e)return;
-  liveState=Array.isArray(data)?data[0]:data;
+  const confirmed=Array.isArray(data)?data[0]:data;
+  if(confirmed?.command_id!==command)throw Error('Performance changed. Refresh and check the cue.');
+  if(liveState===fresh)previewCue();liveState=confirmed;
   resetPreview();renderLiveState();await previewLive();
  }finally{clearTimeout(timer);preview?.remove();}
 });
@@ -303,11 +352,13 @@ $('livePreviewPart').onchange=()=>run(previewLive);
 $('liveSearch').oninput=renderLiveSongs;
 window.addEventListener('pagehide',()=>{if(previewUrl)URL.revokeObjectURL(previewUrl);});
 
-async function detail(){$('tabLive').hidden=!canCall();if(!canCall()&&!$('liveSection').hidden)showView('library');for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();rosterPending=[];rosterMembers=[];renderRoster();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
+async function detail(){$('enrollment').replaceChildren();$('enrollment').hidden=true;$('tabLive').hidden=!canCall();if(!canCall()&&!$('liveSection').hidden)showView('library');for(const id of ['invites','members','parts'])$(id).replaceChildren();const e=val('ensemble');if(!e){clearLive();rosterPending=[];rosterMembers=[];renderRoster();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();return;}
 const pending=check(await db.from('invites').select('*').eq('ensemble_id',e).order('expires_at',{ascending:false}));
 const members=check(await db.from('memberships').select('*').eq('ensemble_id',e));
 const prefs=check(await db.from('player_preferences').select('user_id,default_part').eq('ensemble_id',e));const readiness=check(await db.from('player_readiness').select('*').eq('ensemble_id',e));for(const m of members){m.default_part=prefs.find(p=>p.user_id===m.user_id)?.default_part||null;m.readiness=readiness.find(r=>r.user_id===m.user_id)||null;}renderReadiness(members);
-rosterPending=pending;rosterMembers=members;renderRoster();await loadDevicePanel(e,members);
+if(e!==val('ensemble'))return;
+ if(canCall())try{await enrollment(e)}catch(_){msg('Enrollment unavailable. Refresh to retry.')}
+ rosterPending=pending;rosterMembers=members;renderRoster();await loadDevicePanel(e,members);
 const catalog=check(await db.from('parts').select('*').eq('ensemble_id',e).order('title'));
 await loadLive(e,catalog,members);await refreshSongChoices(e);renderLibrary();
 }
@@ -321,17 +372,20 @@ function logoNode(e){const box=document.createElement('span');box.className='ens
 function renderEnsembles(){
  const current=ensembleRows.find(e=>e.id===val('ensemble')),hero=$('ensembleCurrent');hero.replaceChildren();hero.hidden=!current;
  if(current){const text=document.createElement('div'),label=document.createElement('small'),title=document.createElement('strong');label.textContent='Selected ensemble';title.textContent=current.name;text.append(label,title);hero.append(logoNode(current),text);}
- $('ensembleSwitch').hidden=ensembleRows.length<2;$('ensembleGridBtn').setAttribute('aria-pressed',String(ensembleGrid));$('ensembleListBtn').setAttribute('aria-pressed',String(!ensembleGrid));
+ $('workspace').classList.toggle('choosing',!current);
+ $('ensembleSwitch').open=!current;
+ $('ensembleSwitch').querySelector('summary').textContent=current?'Switch ensemble':'Choose ensemble';
+ $('ensembleSwitch').hidden=current?ensembleRows.length<2:!ensembleRows.length;$('ensembleGridBtn').setAttribute('aria-pressed',String(ensembleGrid));$('ensembleListBtn').setAttribute('aria-pressed',String(!ensembleGrid));
  const cards=$('ensembleCards');cards.className='ensemble-grid'+(ensembleGrid?'':' list');cards.replaceChildren();
- for(const e of ensembleRows.filter(e=>e.id!==current?.id)){const b=document.createElement('button'),name=document.createElement('span');b.type='button';b.className='ensemble-card';b.disabled=busy;name.textContent=e.name;b.append(logoNode(e),name);b.onclick=()=>{if(busy)return;$('ensemble').value=e.id;$('ensemble').dispatchEvent(new Event('change'));};cards.append(b);}
+ for(const e of ensembleRows.filter(e=>e.id!==current?.id)){const b=document.createElement('button'),name=document.createElement('span');b.type='button';b.className='ensemble-card';b.disabled=busy;name.textContent=e.name;b.append(logoNode(e),name);b.onclick=()=>{if(busy||liveState?.active&&!confirm('Switch ensemble? The performance will remain live.'))return;clearLive();$('ensemble').value=e.id;$('ensemble').dispatchEvent(new Event('change'));};cards.append(b);}
  $('ensembleLogoControls').hidden=!current||!canCall();$('removeEnsembleLogo').hidden=!current||!ensembleLogos.has(current.id);
 }
 async function refresh(){
- const account=user.id,old=val('ensemble')||pref('selected');const own=check(await db.from('ensembles').select('id,name,owner_id').order('name'));const co=check(await db.from('memberships').select('ensemble_id,member_type').eq('user_id',account));if(user?.id!==account)return;
+ const account=user.id,old=val('ensemble');const own=check(await db.from('ensembles').select('id,name,owner_id').order('name'));const co=check(await db.from('memberships').select('ensemble_id,member_type').eq('user_id',account));if(user?.id!==account)return;
  manageRoles=new Map();for(const e of own){const m=co.find(x=>x.ensemble_id===e.id);if(accountDirector&&(e.owner_id===account||m?.member_type==='director'))manageRoles.set(e.id,'director');else if(m?.member_type==='staff')manageRoles.set(e.id,'staff');}
  ensembleRows=own.filter(e=>manageRoles.has(e.id));const logos=await db.from('ensemble_logos').select('ensemble_id,png_base64');if(user?.id!==account)return;
  ensembleLogos=new Map((logos.data||[]).map(r=>[r.ensemble_id,r.png_base64]));ensembleGrid=pref('layout')!=='list';
- $('ensemble').replaceChildren(...ensembleRows.map(e=>new Option(e.name,e.id)));if(ensembleRows.some(e=>e.id===old))$('ensemble').value=old;
+ $('ensemble').replaceChildren(...ensembleRows.map(e=>new Option(e.name,e.id)));$('ensemble').value=ensembleRows.some(e=>e.id===old)?old:'';
  renderEnsembles();await detail();
 }
 function setEnsembleLayout(grid){ensembleGrid=grid;pref('layout',grid?'grid':'list');renderEnsembles();}
@@ -344,7 +398,7 @@ async function normalizeLogo(file){
 }
 bind('uploadEnsembleLogo',async()=>{if(!canCall())throw Error('Only directors can change logos.');const id=selected(),data=await normalizeLogo($('ensembleLogoFile').files[0]);check(await db.from('ensemble_logos').upsert({ensemble_id:id,png_base64:data},{onConflict:'ensemble_id'}).select('ensemble_id').single());ensembleLogos.set(id,data);$('ensembleLogoFile').value='';renderEnsembles();msg('Ensemble logo updated.');});
 bind('removeEnsembleLogo',async()=>{if(!canCall()||!confirm('Remove this ensemble logo?'))return;const id=selected();check(await db.from('ensemble_logos').delete().eq('ensemble_id',id).select('ensemble_id').single());ensembleLogos.delete(id);renderEnsembles();msg('Ensemble logo removed.');});
-async function session(){resetInbox();const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=true;$('accessDenied').hidden=true;$('directorAdmin').hidden=true;$('who').textContent=user?.email||'';if(!user){pairedSignature='';ensembleRows=[];ensembleLogos.clear();$('ensembleCurrent').replaceChildren();$('ensembleCards').replaceChildren();return;}const role=check(await db.from('director_roles').select('role,is_owner').eq('user_id',user.id).maybeSingle());const staff=check(await db.from('memberships').select('ensemble_id').eq('user_id',user.id).eq('member_type','staff').limit(1));accountDirector=!!role;if(!role&&!staff.length){$('accessDenied').hidden=false;return;}$('workspace').hidden=false;$('directorAdmin').hidden=role?.role!=='administrator';$('appointAdmin').hidden=role?.is_owner!==true;$('removeAdmin').hidden=role?.is_owner!==true;if(role?.role==='administrator')await loadDirectory();$('newEnsemble').hidden=!accountDirector;await refresh()}
+async function session(){resetInbox();const r=check(await db.auth.getSession());user=r.session?.user||null;$('login').hidden=!!user;$('workspace').hidden=true;$('accessDenied').hidden=true;$('directorAdmin').hidden=true;$('who').textContent=user?.email||'';if(!user){clearLive();$('ensemble').replaceChildren();pairedSignature='';ensembleRows=[];ensembleLogos.clear();$('ensembleCurrent').replaceChildren();$('ensembleCards').replaceChildren();return;}const role=check(await db.from('director_roles').select('role,is_owner').eq('user_id',user.id).maybeSingle());const staff=check(await db.from('memberships').select('ensemble_id').eq('user_id',user.id).eq('member_type','staff').limit(1));accountDirector=!!role;if(!role&&!staff.length){$('accessDenied').hidden=false;return;}$('workspace').hidden=false;$('directorAdmin').hidden=role?.role!=='administrator';$('appointAdmin').hidden=role?.is_owner!==true;$('removeAdmin').hidden=role?.is_owner!==true;if(role?.role==='administrator')await loadDirectory();$('newEnsemble').hidden=!accountDirector;await refresh()}
 bind('deniedLogout',async()=>{check(await db.auth.signOut({scope:'local'}));await session()});
 async function changeDirector(approve){const email=val('directorEmail');if(!email||!$('directorEmail').checkValidity())throw Error('Enter a valid email address.');if(!confirm((approve?'Approve':'Revoke')+' director access for '+email+'?'))return;const result=check(await db.rpc('set_scotty_director',{p_email:email,p_approve:approve}));$('directorEmail').value='';await loadDirectory();msg(result);}
 async function loadDirectory(){const rows=check(await db.rpc('scotty_account_directory'));const root=$('accountDirectory');root.replaceChildren();for(const account of rows){const row=document.createElement('p');row.textContent=(account.display_name||account.email)+' · '+account.email+' · '+account.role;root.append(row);}}
@@ -354,7 +408,7 @@ bind('googleSignin',async()=>{if(location.protocol!=='https:')throw Error('Open 
 bind('signin',async()=>{if(!$('email').checkValidity()||!val('email'))throw Error('Enter a valid email address.');check(await db.auth.signInWithOtp({email:val('email'),options:{emailRedirectTo:new URL('../',document.baseURI).href}}));msg('Check your email for the sign-in link. If it does not arrive, contact the test project administrator.')});
 bind('logout',async()=>{check(await db.auth.signOut({scope:'local'}));user=null;rosterPending=[];rosterMembers=[];rosterDraft=[];rosterDraftEnsemble='';$('rosterFile').value='';$('rosterPreview').replaceChildren();clearLive();songChoices=[];renderSongChoices();closeLibraryEditor();renderLibrary();showView('live');$('inviteStatus').textContent='';queue=[];queueEnsemble='';$('bulkRights').checked=false;renderQueue();$('bulkResult').textContent='';for(const id of ['invites','members','parts','ensemble'])$(id).replaceChildren();await session()});
 bind('create',async()=>{if(!val('ensembleName'))throw Error('Enter a name.');const e=check(await db.from('ensembles').insert({name:val('ensembleName')}).select('id').single());$('ensembleName').value='';$('ensemble').replaceChildren(new Option('',e.id));await refresh();pref('selected',e.id)});
-bind('refresh',session);$('ensemble').onchange=()=>run(async()=>{pref('selected',selected());$('ensembleLogoFile').value='';renderEnsembles();closeLibraryEditor();rosterDraft=[];rosterDraftEnsemble='';$('rosterFile').value='';$('rosterPreview').replaceChildren();$('inviteStatus').textContent='';await detail()});
+bind('refresh',session);$('ensemble').onchange=()=>run(async()=>{pref('selected',selected());showView(canCall()?'live':'library');$('liveSearch').value='';$('playerSearch').value='';$('ensembleLogoFile').value='';renderEnsembles();closeLibraryEditor();rosterDraft=[];rosterDraftEnsemble='';$('rosterFile').value='';$('rosterPreview').replaceChildren();$('inviteStatus').textContent='';await detail()});
 
 
 async function transferPdf(path,file){
@@ -665,7 +719,7 @@ function packReady(p){return (p.readiness?.downloaded_count||0)>0&&new Date(p.re
 function followingNow(p){return p.readiness?.following===true&&Date.now()-new Date(p.readiness.last_seen).getTime()<40000;}
 function renderReadiness(members){$('readinessSummary').textContent=members.filter(packReady).length+'/'+members.length+' report downloaded music · '+members.filter(followingNow).length+' recently following online. Offline-only status is not confirmed.';}
 function playerPanel(p,pending){
- const wrapper=libEl('div','','lib-part'),menu=document.createElement('details'),summary=document.createElement('summary');summary.textContent=(p.display_name||p.email||'Unnamed player')+' · '+(p.member_type||'member')+'  ⋮';menu.append(summary);wrapper.append(menu);const d=libEl('div','','lib-part');menu.append(d);
+ const wrapper=libEl('div','','lib-part'),menu=document.createElement('details'),summary=document.createElement('summary');summary.textContent=(p.display_name||p.email||'Unnamed player')+' · '+(p.member_type||'member')+'  ⋮';if(!pending&&duplicatePlayer(p))summary.textContent+=' · Possible duplicate — verify email';menu.append(summary);wrapper.append(menu);const d=libEl('div','','lib-part');menu.append(d);
  d.append(libEl('p',(p.email||'No email recorded')+' · '+(pending?(new Date(p.expires_at)<=new Date()?'Expired invitation':'Invited — not joined'):'Joined')));
  const groups=[...new Set((p.instruments||[p.instrument]).map(partSection).filter(Boolean))];if(groups.length)d.append(libEl('small','Section access: '+groups.join(', ')));if(!pending&&p.default_part)d.append(libEl('p','Player default: '+p.default_part));if(!pending)d.append(libEl('p',(packReady(p)?'Downloaded music reported ready':'No current download report')+' · '+(followingNow(p)?'Following online recently':'Online following not reported')));
  if(!canCall()&&['director','staff'].includes(p.member_type)){d.append(libEl('p','Only a director can edit this member.'));return wrapper;}
@@ -775,4 +829,3 @@ setInterval(()=>void refreshLive(),3000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshLive();});
 run(async()=>{const u=new URL(location.href);const error=u.searchParams.get('error_description')||u.searchParams.get('error');await session();if(error){msg('Sign-in could not finish: '+error);u.searchParams.delete('error');u.searchParams.delete('error_code');u.searchParams.delete('error_description');history.replaceState(null,'',u.toString());}});
 </script></html>
-

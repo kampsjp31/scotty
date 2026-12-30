@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'dart:async';
 import 'dart:developer' as dev;
 import 'dart:io';
@@ -109,7 +111,8 @@ class SharedScoreViewer extends StatelessWidget {
  final ValueChanged<int>? onTurn;
  final OpeningPages? openings;
  final String? partId;
- const SharedScoreViewer({this.openings,this.partId,super.key,required this.documentRef,required this.page,this.onTurn});
+ final String? scope; final String heading; final VoidCallback? menu;
+ const SharedScoreViewer({this.scope,this.heading='',this.menu,this.openings,this.partId,super.key,required this.documentRef,required this.page,this.onTurn});
  @override Widget build(BuildContext context)=>PdfDocumentViewBuilder(
   documentRef:documentRef,
   builder:(context,document){
@@ -119,21 +122,12 @@ class SharedScoreViewer extends StatelessWidget {
    }
    final count=document.pages.length;
    if(page<1||page>count)return const Center(child:Text('This score does not contain the requested page. Refresh your music.'));
-   return Column(children:[
-    Expanded(child:LayoutBuilder(builder:(context,box)=>GestureDetector(
-     behavior:HitTestBehavior.translucent,
-     onTapUp:onTurn==null?null:(event){
-      final target=pageForTap(page:page,count:count,x:event.localPosition.dx,width:box.maxWidth);
-      if(target!=page)onTurn!(target);
-     },
-     child:_PreparedScore(document:document,page:page,openings:openings,partId:partId),
-    ))),
-    Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-     if(onTurn!=null)IconButton(visualDensity:VisualDensity.compact,tooltip:'Previous page',onPressed:page>1?()=>onTurn!(page-1):null,icon:const Icon(Icons.chevron_left)),
-     Text('Page $page / $count',style:Theme.of(context).textTheme.bodySmall),
-     if(onTurn!=null)IconButton(visualDensity:VisualDensity.compact,tooltip:'Next page',onPressed:page<count&&page<65535?()=>onTurn!(page+1):null,icon:const Icon(Icons.chevron_right)),
-    ]),
-   ]);
+   final sheet=document.pages[page-1];
+   return LayoutBuilder(builder:(context,box){
+    final key=scope==null?null:framingKey(scope!,box.biggest,sheet.width/sheet.height);
+    return ScoreSurface(key:ValueKey((key,box.biggest)),size:box.biggest,scope:key,title:heading,menu:menu,page:page,count:count,turn:onTurn,
+     child:_PreparedScore(document:document,page:page,openings:openings,partId:partId));
+   });
   },
   errorBuilder:(context,error,stack)=>const Center(child:Text('Could not open this PDF. Refresh your music.')),
  );
@@ -184,10 +178,10 @@ class _PreparedScoreState extends State<_PreparedScore>{
  @override Widget build(BuildContext context){
   final image=images[widget.page];
   dev.Timeline.instantSync('Scotty score frame',arguments:{'ready':image!=null});
-  return InteractiveViewer(key:ValueKey(widget.page),minScale:1,maxScale:5,child:
+  return
    image!=null?SizedBox.expand(child:RawImage(image:image,fit:BoxFit.contain,filterQuality:FilterQuality.medium)):
    failed.contains(widget.page)?PdfPageView(document:widget.document,pageNumber:widget.page,decoration:const BoxDecoration(color:Colors.white)):
-   const Center(child:CircularProgressIndicator()));
+   const Center(child:CircularProgressIndicator());
  }
 }
 /// Same single-page viewer for practice and individually assigned live parts.
@@ -195,25 +189,100 @@ class MusicReader extends StatefulWidget {
  final PdfDocumentRef documentRef;
  final OpeningPages? openings;
  final String? partId;
- const MusicReader({this.openings,this.partId,super.key,required this.documentRef});
+ final String? scope; final String heading; final VoidCallback? menu;
+ const MusicReader({this.scope,this.heading='',this.menu,this.openings,this.partId,super.key,required this.documentRef});
  @override State<MusicReader> createState()=>_MusicReaderState();
 }
 class _MusicReaderState extends State<MusicReader>{
  int page=1;
- @override Widget build(BuildContext context)=>SharedScoreViewer(openings:widget.openings,partId:widget.partId,documentRef:widget.documentRef,page:page,onTurn:(n)=>setState(()=>page=n));
+ @override Widget build(BuildContext context)=>SharedScoreViewer(scope:widget.scope,heading:widget.heading,menu:widget.menu,openings:widget.openings,partId:widget.partId,documentRef:widget.documentRef,page:page,onTurn:(n)=>setState(()=>page=n));
 }
 class MusicReaderScreen extends StatefulWidget {
  final String title;
  final PdfDocumentRef documentRef;
- const MusicReaderScreen({super.key,required this.title,required this.documentRef});
+ final String? scope;
+ const MusicReaderScreen({this.scope,super.key,required this.title,required this.documentRef});
  @override State<MusicReaderScreen> createState()=>_MusicReaderScreenState();
 }
 class _MusicReaderScreenState extends State<MusicReaderScreen>{
- bool immersive=false;
- @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
-  appBar:immersive?null:AppBar(title:Text(widget.title),actions:[IconButton(tooltip:'Full screen',onPressed:()=>setState(()=>immersive=true),icon:const Icon(Icons.fullscreen))]),
-  body:SafeArea(child:Stack(children:[Positioned.fill(child:MusicReader(documentRef:widget.documentRef)),if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit)))])),
- ));
+ @override Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(backgroundColor:Colors.black,body:SafeArea(child:MusicReader(scope:widget.scope,heading:widget.title,documentRef:widget.documentRef))));
+}
+String framingKey(String scope,Size size,double aspect)=>sha256.convert(utf8.encode(jsonEncode([scope,size.width>size.height,aspect.toStringAsFixed(3)]))).toString();
+Matrix4 framing(List values,Size size,{bool newPage=false}){
+ if(values.length!=3||values.any((v)=>v is! num||!v.isFinite))return Matrix4.identity();
+ final z=(values[0] as num).clamp(1,5).toDouble();
+ final x=(values[1] as num).clamp(1-z,0).toDouble();
+ final y=newPage?0.0:(values[2] as num).clamp(1-z,0).toDouble();
+ return Matrix4.diagonal3Values(z,z,1)..setTranslationRaw(x*size.width,y*size.height,0);
+}
+class ScoreSurface extends StatefulWidget{
+ final Widget child;
+ final String? scope;
+ final String title;
+ final int page,count;
+ final ValueChanged<int>? turn;
+ final VoidCallback? menu;
+ final Size size;
+ const ScoreSurface({super.key,required this.size,required this.child,required this.page,required this.count,this.turn,this.scope,this.title='',this.menu});
+ @override State<ScoreSurface> createState()=>_SurfaceState();
+}
+class _SurfaceState extends State<ScoreSurface> with WidgetsBindingObserver{
+ final transform=TransformationController();
+ Timer? hide,save;
+ bool visible=false,interacted=false;
+ static Future<void> writing=Future.value();
+ static Future<File> file(String key)async=>File('${(await getApplicationDocumentsDirectory()).path}/score-$key.json');
+ static int holders=0;
+ static Future<void> systemBars(bool hide)async{
+  try{
+   if(Platform.isAndroid){
+    try{await const MethodChannel('scotty/display').invokeMethod<void>('scoreBars',hide);return;}on MissingPluginException{}
+   }
+   await SystemChrome.setEnabledSystemUIMode(hide?SystemUiMode.immersiveSticky:SystemUiMode.edgeToEdge);
+  }catch(_){}
+ }
+ void bars(bool active){if(widget.scope!=null)unawaited(systemBars(active));}
+ @override void didChangeAppLifecycleState(AppLifecycleState state)=>bars(state==AppLifecycleState.resumed);
+ @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);if(widget.scope!=null)holders++;bars(true);restore();}
+ Future<void> restore()async{
+  final key=widget.scope;if(key==null)return;
+  try{await writing;final values=jsonDecode(await (await file(key)).readAsString()) as List;
+   if(mounted&&!interacted)transform.value=framing(values,widget.size);
+  }catch(_){}
+ }
+ List<double> get values=>[transform.value.getMaxScaleOnAxis(),transform.value.storage[12]/widget.size.width,transform.value.storage[13]/widget.size.height];
+ void persist(){
+  save?.cancel();save=null;
+  final key=widget.scope;if(key==null)return;
+  final data=jsonEncode(values);
+  writing=writing.then((_)async{try{await (await file(key)).writeAsString(data);}catch(_){}});
+ }
+ @override void didUpdateWidget(ScoreSurface old){
+  super.didUpdateWidget(old);
+  if(old.page!=widget.page){if(save!=null)persist();transform.value=framing(values,widget.size,newPage:true);}
+ }
+ @override void dispose(){if(save!=null)persist();hide?.cancel();transform.dispose();WidgetsBinding.instance.removeObserver(this);if(widget.scope!=null&&--holders==0)bars(false);super.dispose();}
+ void reveal(bool show){
+  hide?.cancel();setState(()=>visible=show);
+  if(show&&!MediaQuery.accessibleNavigationOf(context))hide=Timer(const Duration(seconds:3),(){if(mounted)reveal(false);});
+ }
+ @override Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[
+  GestureDetector(behavior:HitTestBehavior.opaque,onDoubleTap:(){},onLongPress:(){},onTapUp:(event){
+   final n=pageForTap(page:widget.page,count:widget.count,x:event.localPosition.dx,width:widget.size.width);
+   if(n!=widget.page&&widget.turn!=null){widget.turn!(n);}else{reveal(!visible);}
+  },child:InteractiveViewer(transformationController:transform,minScale:1,maxScale:5,onInteractionStart:(_){interacted=true;},onInteractionEnd:(_){save?.cancel();save=Timer(const Duration(milliseconds:250),persist);},child:widget.child)),
+  if(visible||MediaQuery.accessibleNavigationOf(context))Align(alignment:Alignment.topCenter,child:Material(color:Colors.black87,child:IconTheme(data:const IconThemeData(color:Colors.white),child:Row(children:[
+   IconButton(tooltip:'Exit reader',onPressed:()=>Navigator.maybePop(context),icon:const Icon(Icons.close)),
+   Expanded(child:Text(widget.title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white))),
+   if(widget.menu!=null)IconButton(tooltip:'Performance controls',onPressed:widget.menu,icon:const Icon(Icons.tune)),
+   IconButton(tooltip:'Fit page',onPressed:(){interacted=true;transform.value=Matrix4.identity();persist();reveal(true);},icon:const Icon(Icons.fit_screen)),
+  ])))),
+  if(widget.count>1&&(visible||MediaQuery.accessibleNavigationOf(context)))Align(alignment:Alignment.bottomCenter,child:Material(child:Row(mainAxisSize:MainAxisSize.min,children:[
+   if(widget.turn!=null)IconButton(tooltip:'Previous page',onPressed:widget.page>1?(){widget.turn!(widget.page-1);reveal(true);}:null,icon:const Icon(Icons.chevron_left)),
+   Text('${widget.page} / ${widget.count}'),
+   if(widget.turn!=null)IconButton(tooltip:'Next page',onPressed:widget.page<widget.count?(){widget.turn!(widget.page+1);reveal(true);}:null,icon:const Icon(Icons.chevron_right)),
+  ]))),
+ ]);
 }
 class MusicThumbnail extends StatelessWidget{
  final PdfDocumentRef documentRef;
@@ -249,4 +318,3 @@ class _PerformanceAwakeState extends State<PerformanceAwake> with WidgetsBinding
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);if(_held){_holders--;_held=false;unawaited(_apply());}super.dispose();}
  @override Widget build(BuildContext context)=>widget.child;
 }
-

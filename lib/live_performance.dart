@@ -89,7 +89,8 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   }
   RealtimeChannel? channel,fastPages;
   StreamSubscription<AuthState>? authSubscription;
-  bool checking=false, checkAgain=false, foreground=true, online=false, manual=false, immersive=false;
+  bool checking=false, checkAgain=false, foreground=true, online=false, manual=false, immersive=true;
+  String? readerScope;
   OfflinePack? pack;
   String? nextTitle,performanceName,manualSong;
   DateTime? lastPresence,lastAuthorization;
@@ -265,7 +266,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       if(!allowed||token!=generation)return;
       remember(id,bytes);
       final ready=bytes;
-      setState((){pdf=ready;documentRef=PdfDocumentRefData(ready,sourceName:'part-$id');title=selectedTitle??part['title'] as String? ?? title;currentPartId=id;partLabel=part['instrument'] as String;message='';});
+      setState((){readerScope="$accountId/${widget.ensembleId}/$id/${part['source_tag']??(part['object_path']==null?'legacy':sourceTag(part))}";pdf=ready;documentRef=PdfDocumentRefData(ready,sourceName:'part-$id');title=selectedTitle??part['title'] as String? ?? title;currentPartId=id;partLabel=part['instrument'] as String;message='';});
     }catch(_){if(allowed && token==generation)setState(()=>message='Could not load this part. Tap Retry or wait for the next selection.');}
   }
   void choosePart(String? id){
@@ -293,7 +294,7 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
   void resumeFollowing(){generation++;setState((){manual=false;manualSong=null;commandId=null;});unawaited(sync());}
   @override
   Widget build(BuildContext context)=>PerformanceAwake(child:Scaffold(
-    appBar:immersive?null:AppBar(toolbarHeight:42,title:Text(title??widget.ensembleName,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
+    appBar:immersive&&pdf!=null?null:AppBar(toolbarHeight:42,title:Text(title??widget.ensembleName,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:16)),actions:[
       Tooltip(message:online?'Connected to internet performance':'Reconnecting · last music retained',child:Icon(online?Icons.cloud_done:Icons.cloud_off,size:18,color:online?Colors.green:Colors.orange)),
       PopupMenuButton<String>(onSelected:(v){if(v=='manual')unawaited(manualSelect());else if(v=='follow')resumeFollowing();else if(v=='full')setState(()=>immersive=true);else retry();},itemBuilder:(_)=>[
        const PopupMenuItem(value:'manual',child:Text('Choose music manually')),
@@ -303,15 +304,15 @@ class _LivePerformanceState extends State<LivePerformance> with WidgetsBindingOb
       ]),
     ]),
     body:SafeArea(child:Column(children:[
-      if(!immersive)Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
+      if(!immersive||pdf==null)Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),child:Row(children:[
         Expanded(child:Text(manual?'Manual selection':online?(sharedPage!=null?'Following director’s page':nextTitle==null?'Following director':'Up next: $nextTitle'):'Reconnecting · last music retained',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall)),
         if(availableParts.isNotEmpty)PopupMenuButton<String>(tooltip:'Switch part',child:Padding(padding:const EdgeInsets.all(5),child:Text((partLabel??'Part')+' ▾',style:Theme.of(context).textTheme.bodySmall)),onSelected:choosePart,itemBuilder:(_)=>availableParts.map((p)=>PopupMenuItem(value:p['id'] as String,child:Text((p['instrument'] as String)+(p['instrument']==defaultInstrument?' (default)':'')))).toList()),
       ])),
       if(!immersive&&message.isNotEmpty&&pdf!=null)Text(message,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
       Expanded(child:LayoutBuilder(builder:(context,box)=>Stack(children:[
-       Positioned.fill(child:pdf==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message.isEmpty?'Waiting for a piece':message,textAlign:TextAlign.center),TextButton(onPressed:manualSelect,child:const Text('Choose downloaded music')),TextButton(onPressed:retry,child:const Text('Retry'))]))):!manual&&sharedPage!=null?SharedScoreViewer(key:ValueKey('$commandId-$currentPartId'),openings:openings,partId:currentPartId,documentRef:documentRef!,page:cues?.page??sharedPage!):MusicReader(key:ValueKey('${manualSong??commandId}-$currentPartId'),openings:openings,partId:currentPartId,documentRef:documentRef!)),
+       Positioned.fill(child:pdf==null?Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message.isEmpty?'Waiting for a piece':message,textAlign:TextAlign.center),TextButton(onPressed:manualSelect,child:const Text('Choose downloaded music')),TextButton(onPressed:retry,child:const Text('Retry'))]))):!manual&&sharedPage!=null?SharedScoreViewer(scope:readerScope,heading:title??widget.ensembleName,menu:()=>setState(()=>immersive=!immersive),key:ValueKey('$commandId-$currentPartId'),openings:openings,partId:currentPartId,documentRef:documentRef!,page:cues?.page??sharedPage!):MusicReader(scope:readerScope,heading:title??widget.ensembleName,menu:()=>setState(()=>immersive=!immersive),key:ValueKey('${manualSong??commandId}-$currentPartId'),openings:openings,partId:currentPartId,documentRef:documentRef!)),
        if(!manual&&allowed&&cues?.song!=null&&cues?.song==confirmed?.next)Positioned.fill(child:OpeningFrame(openings,warmId)),
-       if(immersive)Positioned(top:4,right:4,child:IconButton.filledTonal(tooltip:'Show controls',onPressed:()=>setState(()=>immersive=false),icon:const Icon(Icons.fullscreen_exit))),
+       if(immersive&&(manual?'Manual selection':!online?'Reconnecting · last music retained':'').isNotEmpty)Positioned(left:0,bottom:0,child:IgnorePointer(child:Material(child:Text(manual?'Manual selection':!online?'Reconnecting · last music retained':'')))),
       ]))),
     ])),
   ));

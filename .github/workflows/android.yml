@@ -77,7 +77,18 @@ jobs:
                   super.configureFlutterEngine(flutterEngine)
                   ble = ScottyBluetooth(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scotty/bluetooth"))
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scotty/display").setMethodCallHandler { call, result ->
-                      if (call.method != "keepAwake") {
+                      if (call.method == "scoreBars" && Build.VERSION.SDK_INT >= 30) {
+                          window.insetsController?.let { controller ->
+                              if (call.arguments == true) {
+                                  controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                                  controller.hide(android.view.WindowInsets.Type.systemBars())
+                              } else {
+                                  controller.show(android.view.WindowInsets.Type.systemBars())
+                                  controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_DEFAULT
+                              }
+                          }
+                          result.success(null)
+                      } else if (call.method != "keepAwake") {
                           result.notImplemented()
                       } else {
                           if (call.arguments == true) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -145,6 +156,9 @@ jobs:
           TAG="android-beta-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" scotty.apk scotty.apk.sha256 \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Scotty 0.6.3 Android beta" \
+            --title "Scotty 0.6.4 Android beta" \
             --notes "Invitation-only development pilot. Debug-signed APK; not a Play Store release. Use test accounts and authorized test music only. Installation and testing instructions: https://scottyup.com/download/. Build source: $GITHUB_SHA. Updates may require reinstalling due to debug signing; preserve local PDFs first."
 
+          mkdir verify
+          gh release download "$TAG" -D verify -p scotty.apk -p scotty.apk.sha256
+          (cd verify && sha256sum -c scotty.apk.sha256)

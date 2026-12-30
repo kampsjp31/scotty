@@ -118,3 +118,5 @@ api_key_path="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_API_KEY_ID}.p8"
 mv "$work/upload-key.p8" "$api_key_path"
 xcrun altool --upload-app -f "${ipas[0]}" -t ios --apiKey "$ASC_API_KEY_ID" --apiIssuer "$ASC_API_ISSUER_ID"
 echo "Uploaded to App Store Connect; Apple must process the build before TestFlight invitations are available."
+
+ruby scripts/check_beta.rb "$api_key_path" || echo "Check App Store Connect processing separately before inviting testers."
