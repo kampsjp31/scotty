@@ -286,10 +286,11 @@ class _DirectorScreenState extends State<DirectorScreen>{
    final command=newCommandId();
    final part=directorScorePart(songParts(state['next_song_id'] as String),shared:nextIsShared(state));
    if(preview&&part!=null)setState(()=>launchPart=part['id'] as String);
-   scoreCache.preview(state);
+
    final result=await db.rpc('scotty_launch_next',params:{'p_ensemble':selected,'p_expected':state['sync_version'],'p_command':command}).timeout(const Duration(seconds:6));
    final row=result is List?result.first:result;
    if(row is! Map||row['command_id']!=command)throw StateError('Performance changed. Try again.');
+   if(mounted&&performance==state)scoreCache.preview(state);
    applyPerformance(Map<String,dynamic>.from(row));
   }catch(_){unawaited(reloadPerformance());rethrow;}
   finally{if(mounted)setState(()=>launchPart=null);}
@@ -660,10 +661,11 @@ class _OnlineConductorState extends State<OnlineConductor>{
    final command=newCommandId();
    final part=directorScorePart(widget.parts.where((p)=>p['song_id']==row!['next_song_id']).toList(),shared:nextIsShared(row!));
    setState(()=>launchPart=part?['id'] as String?);
-   widget.scoreCache.preview(row!);
+
    final result=await widget.db.rpc('scotty_launch_next',params:{'p_ensemble':widget.ensemble,'p_expected':row!['sync_version'],'p_command':command}).timeout(const Duration(seconds:6));
    final next=result is List?result.first:result;
    if(next is! Map||next['command_id']!=command)throw StateError('Performance changed. Try again.');
+   if(allowed&&row!=null)widget.scoreCache.preview(row!);
    applyRow(Map<String,dynamic>.from(next));
   }catch(e){if(mounted)await showActionError(context,e);}
   finally{if(mounted){setState((){busy=false;launchPart=null;});unawaited(refresh());}}

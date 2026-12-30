@@ -23,7 +23,7 @@ with connection() as db:
  create table parts(ensemble_id uuid,instrument text);
  create table memberships(ensemble_id uuid,user_id uuid,instrument text,instruments text[],display_name text,email text,member_type text,device_mode text,primary key(ensemble_id,user_id));
  create table player_preferences(ensemble_id uuid,user_id uuid,default_part text,primary key(ensemble_id,user_id),foreign key(ensemble_id,user_id) references memberships on delete cascade);
- create function scotty_private.is_director(e uuid) returns boolean language sql stable as $$ select exists(select from ensembles where id=e and owner_id=auth.uid()) $$;
+ create function scotty_private.is_director(e uuid) returns boolean language sql stable as $$ select exists(select from public.ensembles where id=e and owner_id=auth.uid()) $$;
  """)
  db.execute(next(Path('supabase/migrations').glob('*_enrollment.sql')).read_text())
  db.execute("insert into ensembles values(%s,%s,'Wind')",(ensemble,director))

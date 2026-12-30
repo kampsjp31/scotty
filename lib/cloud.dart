@@ -14,6 +14,12 @@ const scottyKey='sb_publishable_dq1qXfDOnRhhdC7icUGoqw_3eDLd8yt';
 const scottyCallback='com.scottyapp.scotty://login-callback';
 bool scottyCloudReady=false;
 
+String? eligibleGroup(List<Map<String,dynamic>> rows,String? wanted,{required bool paired}){
+ if(paired)return rows.length==1 ? rows.single['id'] as String : null;
+ return rows.any((r)=>r['id']==wanted) ? wanted : null;
+}
+bool currentContext(String? account,String? expected,int ticket,int generation)=>account!=null&&account==expected&&generation==ticket;
+
 class CloudScreen extends StatefulWidget {
   final bool active;
   final Widget? settings;
@@ -81,7 +87,7 @@ class CloudScreenState extends State<CloudScreen> {
     final id=db.auth.currentUser?.id;
     if(id==null)return;
     final ticket=++epoch;
-    bool current()=>mounted&&ticket==epoch&&db.auth.currentUser?.id==id;
+    bool current()=>mounted&&currentContext(db.auth.currentUser?.id,id,ticket,epoch);
     List<Map<String,dynamic>> e;
     try{
      e=await db.from('ensembles').select('id,name,owner_id').order('name').timeout(const Duration(seconds:8));
@@ -96,10 +102,11 @@ class CloudScreenState extends State<CloudScreen> {
     final saved=await readSelectedEnsemble(id);
     final creator=!db.auth.currentUser!.isAnonymous&&await db.from('director_roles').select('role').eq('user_id',id).maybeSingle()!=null;
     final wanted=selectedEnsemble??(choosing?null:saved);
-    final group=db.auth.currentUser!.isAnonymous&&e.isNotEmpty ? (e.first['id'] as String) : (e.any((r)=>r['id']==wanted) ? wanted : null);
+    final group=eligibleGroup(e,wanted,paired:db.auth.currentUser!.isAnonymous);
     final p=group==null?<Map<String,dynamic>>[]:await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').eq('ensemble_id',group).order('title');
     final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type,device_mode,display_name').eq('user_id',id);
     final prefs=group==null?<Map<String,dynamic>>[]:await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id).eq('ensemble_id',group);
+    if(!current())return;
     final images=await readEnsembleLogos(db);
     final layout=await readEnsembleGrid(id);
     if(!current())return;setState((){ensembles=List<Map<String,dynamic>>.from(e);parts=List<Map<String,dynamic>>.from(p);memberships=List<Map<String,dynamic>>.from(m);preferences=List<Map<String,dynamic>>.from(prefs);logos=images;selectedEnsemble=group;recent=saved;canCreate=creator;ensembleGrid=layout;selectionAccount=id;});widget.changed?.call();

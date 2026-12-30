@@ -1,9 +1,20 @@
+import 'package:scotty/cloud.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scotty/performance_display.dart';
 import 'package:scotty/enrollment.dart';
 
 void main(){
+ test('Selection uses stable IDs, rejects stale sessions and respects pairing',(){
+  final rows=[{'id':'a','name':'Band','role':'director'},{'id':'b','name':'Band','role':'member'}];
+  expect(eligibleGroup(rows,null,paired:false),isNull);
+  expect(eligibleGroup(rows,'b',paired:false),'b');
+  expect(eligibleGroup([rows.first],'b',paired:false),isNull);
+  expect(eligibleGroup([rows.last],null,paired:true),'b');
+  expect(currentContext('A','B',2,2),isFalse);
+  expect(currentContext('B','B',1,2),isFalse);
+  expect(currentContext(null,'A',1,1),isFalse);
+ });
  const size=Size(800,600);
  test('Framing is isolated and bounded',(){
   final k=framingKey('a/b/c/v1',size,1.2);
