@@ -24,7 +24,8 @@ with sync_playwright() as pw:
  for w,h in [(360,800),(844,390),(768,1024),(1366,768),(1920,1080)]:
   page=browser.new_page(viewport={'width':w,'height':h})
   page.on("pageerror",lambda e:print(str(e)))
-  page.set_content(html)
+  page.route('https://fixture.invalid/**',lambda route:route.fulfill(content_type='text/html',body=html))
+  page.goto('https://fixture.invalid/')
   page.wait_for_function('!!window.qa',timeout=3000)
   assert page.locator('#liveSongs button').count()==120
   page.evaluate("document.querySelector('#catalog').open=true")

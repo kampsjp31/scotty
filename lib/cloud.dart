@@ -53,7 +53,7 @@ class CloudScreenState extends State<CloudScreen> {
         if(busy){pendingRefresh=true;}else{refresh();}
       }
     },onError:(Object error){if(mounted)setState(()=>status='Sign-in could not finish. Please try again.');});
-    if(db.auth.currentUser!=null)refresh();
+    if(db.auth.currentUser!=null){selectionAccount=db.auth.currentUser!.id;refresh();}
   }
   @override
   void dispose(){authSubscription?.cancel();email.dispose();password.dispose();invite.dispose();super.dispose();}
@@ -81,14 +81,14 @@ class CloudScreenState extends State<CloudScreen> {
     }catch(_){
      final packs=await readOfflinePacks(signedInUser:id);
      if(!current())return;
-     setState((){ensembles=[for(final p in packs)if(p.valid){'id':p.ensembleId,'name':p.name}];selectionAccount=id;selectedEnsemble=db.auth.currentUser!.isAnonymous?ensembles.firstOrNull?['id']:null;status='Offline · Open downloaded music or offline performances';});
+     setState((){ensembles=[for(final p in packs)if(p.valid){'id':p.ensembleId,'name':p.name}];selectionAccount=id;selectedEnsemble=db.auth.currentUser!.isAnonymous&&ensembles.isNotEmpty ? ensembles.first['id'] : (ensembles.any((r)=>r['id']==selectedEnsemble) ? selectedEnsemble : null);status='Offline · Open downloaded music or offline performances';});
      widget.changed?.call();return;
     }
     if(!current())return;
     await bindOfflineAccount(id);
     final saved=await readSelectedEnsemble(id);
     final wanted=selectedEnsemble??(choosing?null:saved);
-    final group=db.auth.currentUser!.isAnonymous?e.firstOrNull?['id'] as String?:e.any((r)=>r['id']==wanted)?wanted:null;
+    final group=db.auth.currentUser!.isAnonymous&&e.isNotEmpty ? (e.first['id'] as String) : (e.any((r)=>r['id']==wanted) ? wanted : null);
     final p=group==null?<Map<String,dynamic>>[]:await db.from('parts').select('id,ensemble_id,title,instrument,category,object_path').eq('ensemble_id',group).order('title');
     final m=await db.from('memberships').select('ensemble_id,instrument,instruments,member_type,device_mode,display_name').eq('user_id',id);
     final prefs=await db.from('player_preferences').select('ensemble_id,default_part').eq('user_id',id);

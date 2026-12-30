@@ -31,3 +31,28 @@ begin
  for i in 1..22 loop a:=public.join_ensemble('wrong');end loop;
  assert a->>'error' like '%minute%';
 end $$;
+do $$
+declare d uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); u uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); v uuid; c text; kind text;
+begin
+ insert into auth.users(id,email,is_anonymous) values(d,d||'@example.invalid',false),(u,u||'@example.invalid',false),(p,null,true);
+ insert into public.director_roles(user_id,role) values(d,'director');
+ insert into public.ensembles(id,owner_id,name) values(e,d,'Compatibility');
+ perform set_config('request.jwt.claim.sub',d::text,true);
+ c:=public.manage_enrollment(e,'save',array['Flute'])->>'code';
+ perform set_config('request.jwt.claim.sub',p::text,true);
+ assert public.join_ensemble(c)?'error';
+ foreach kind in array array['fixed','loaner'] loop
+  insert into public.device_pairings(ensemble_id,device_name,device_mode,instruments) values(e,'Test',kind,array['Flute']) returning code into v;
+  perform public.scotty_pair_device(v);
+  assert exists(select from public.memberships where ensemble_id=e and user_id=p and device_mode=kind);
+  delete from public.memberships where ensemble_id=e and user_id=p;
+ end loop;
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ insert into public.invites(ensemble_id,instrument,instruments) values(e,'Flute',array['Flute']) returning code into v;
+ perform public.redeem_scotty_invite(v);
+ delete from public.memberships where ensemble_id=e and user_id=u;
+ insert into public.invites(ensemble_id,instrument,instruments) values(e,'Flute',array['Flute']) returning code into v;
+ begin perform public.redeem_scotty_invite(v);raise exception 'Block bypass';exception when raise_exception then assert sqlerrm like 'Ask your director%';end;
+ assert not has_table_privilege('authenticated','scotty_private.enrollment','select');
+ assert not has_function_privilege('anon','public.join_ensemble(text,text,text)','execute');
+end $$;
